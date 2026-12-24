@@ -1,0 +1,1128 @@
+/**
+ * Pure immutable editing & transformation operations for BusPop DataLevel (Version 3).
+ */
+import {
+  BlockType,
+  CellCoord,
+  DataDirection,
+  findBlockShapeFromDataCells,
+  getBlockCells,
+  mirrorDirectionHorizontal,
+  rotateDirectionCW,
+} from '../constants/blockShapes';
+import { GAME_COMPAT } from '../constants/mechanics';
+import {
+  BusType,
+  cloneLevel,
+  cloneWave,
+  createDefaultBlockInfo,
+  createEmptyWave,
+  DataBlockInfo,
+  DataLevel,
+  DataObjectMegaCrate,
+  DataObjectBusMeta,
+  DataObjectElevator,
+  DataWave,
+  getLevelDimensions,
+  getWaveDimensions,
+  isBusMetaDefault,
+  MechanicObject,
+  PipeType,
+  setPipeQueue,
+} from '../level/DataLevel';
+import {
+  convertDataBlockInfo,
+  convertDataBus,
+  convertDataPipe,
+  convertDataItem,
+  convertDataSpawnPipe,
+  EMPTY,
+  getDataBlockInfo,
+  getDataBrickWall,
+  getDataBus,
+  getDataPipe,
+  getDataItem,
+  getDataLock,
+  getDataSpawnPipe,
+  getMechanicObject,
+  STATIC_ROCK,
+  WALL,
+} from '../level/DataLevelConvert';
+import { computePassengerBalance } from '../validator/LevelValidator';
+
+export type CellOwner =
+  | { kind: 'block'; originX: number; originY: number; info: DataBlockInfo; cells: CellCoord[] }
+  | { kind: 'megacrate'; megaCrate: DataObjectMegaCrate }
+  | { kind: 'cell'; x: number; y: number; value: bigint; mechanic: MechanicObject };
+
+export function findCellOwner(wave: DataWave, x: number, y: number): CellOwner | null {
+  const { columns, rows } = getWaveDimensions(wave);
+  if (x < 0 || y < 0 || x >= columns || y >= rows) return null;
+
+  // 1. Check MegaCrates
+  for (const b of wave.DataObjectMegaCrates) {
+    if (x >= b.Position.X && x < b.Position.X + b.Arena.X && y >= b.Position.Y && y < b.Position.Y + b.Arena.Y) {
+      return { kind: 'megacrate', megaCrate: b };
+    }
+  }
+
+  // 2. Check all blocks (including multi-cell body cells!)
+  for (let ry = 0; ry < rows; ry++) {
+    const vals = wave.DataMapTanks[ry].Values;
+    for (let rx = 0; rx < columns; rx++) {
+      const v = vals[rx];
+      if (v <= 0n) continue;
+      const info = convertDataBlockInfo(v);
+      if (!info || info.HasUnknownShape) continue;
+      const cells = getBlockCells(rx, ry, info.BlockType, info.Direction);
+      if (cells.some((c) => c.x === x && c.y === y)) {
+        return { kind: 'block', originX: rx, originY: ry, info, cells };
+      }
+    }
+  }
+
+  const val = wave.DataMapTanks[y].Values[x];
+  return { kind: 'cell', x, y, value: val, mechanic: getMechanicObject(val) };
+}
+
+export function getNextFreeId(
+  wave: DataWave,
+  ns: 'block' | 'spawnPipe' | 'pipe' | 'megacrate' | 'elevator' | 'bus' | 'curtain',
+): number {
+  const used = new Set<number>();
+  if (ns === 'megacrate') {
+    for (const b of wave.DataObjectMegaCrates) used.add(b.ID);
+  } else if (ns === 'elevator') {
+    for (const e of wave.DataObjectElevators) used.add(e.ID);
+  } else if (ns === 'curtain') {
+    for (const c of wave.DataObjectCurtains) used.add(c.ID);
+  } else if (ns === 'bus') {
+    for (const bv of wave.DataBusQueue) used.add(convertDataBus(bv).id);
+  } else {
+    for (const row of wave.DataMapTanks) {
+      for (const v of row.Values) {
+        const m = getMechanicObject(v);
+        if (ns === 'spawnPipe' && m === MechanicObject.SpawnPipe) used.add(convertDataSpawnPipe(v));
+        else if (ns === 'pipe' && (m === MechanicObject.GlassPipe || m === MechanicObject.Pipe)) {
+          used.add(convertDataPipe(v).id);
+        } else if (ns === 'block') {
+          const info = convertDataBlockInfo(v);
+          if (info) used.add(info.ID);
+        }
+      }
+    }
+  }
+  for (let id = 1; id <= GAME_COMPAT.MAX_ID; id++) {
+    if (!used.has(id)) return id;
+  }
+  return 1;
+}
+
+function removeBlockIdFromConnections(wave: DataWave, blockId: number): void {
+  wave.DataConnections = wave.DataConnections.map((c) => ({
+    ListIDObjects: c.ListIDObjects.filter((id) => id !== blockId),
+  })).filter((c) => c.ListIDObjects.length >= 2);
+}
+
+/**
+ * The grid cell decides where a pipe is, where it points and its type; its DataObject repeats that (as in the game data).
+ * Call after any change of pipe cells: refreshes the objects, drops those without a cell, adds missing ones.
+ */
+function syncPipesFromGrid(wave: DataWave): void {
+  const spawnPipeCells = new Map<number, CellCoord>();
+  const pipeCells = new Map<number, CellCoord & { direction: DataDirection; type: PipeType }>();
+  wave.DataMapTanks.forEach((row, y) =>
+    row.Values.forEach((v, x) => {
+      const m = getMechanicObject(v);
+      if (m === MechanicObject.SpawnPipe) {
+        spawnPipeCells.set(convertDataSpawnPipe(v), { x, y });
+      } else if (m === MechanicObject.GlassPipe || m === MechanicObject.Pipe) {
+        const { id, direction } = convertDataPipe(v);
+        pipeCells.set(id, { x, y, direction, type: m === MechanicObject.GlassPipe ? PipeType.Glass : PipeType.Normal });
+      }
+    }),
+  );
+  for (const [ID, { x: X, y: Y }] of spawnPipeCells) {
+    const pipe = wave.DataObjectSpawnPipes.find((p) => p.ID === ID);
+    if (pipe) Object.assign(pipe, { X, Y });
+    else wave.DataObjectSpawnPipes.push({ ID, X, Y, Capacity: 0, ListObjects: [] });
+  }
+  for (const [ID, { x: X, y: Y, direction: Direction, type: Type }] of pipeCells) {
+    const pipe = wave.DataObjectPipes.find((p) => p.ID === ID);
+    if (pipe) Object.assign(pipe, { X, Y, Direction, Type });
+    else wave.DataObjectPipes.push({ ID, X, Y, Direction, Capacity: 0, ListObjects: [], Type });
+  }
+  wave.DataObjectSpawnPipes = wave.DataObjectSpawnPipes.filter((p) => spawnPipeCells.has(p.ID));
+  wave.DataObjectPipes = wave.DataObjectPipes.filter((p) => pipeCells.has(p.ID));
+}
+
+/** Replaces the queue of the SpawnPipe / Pipe with this ID. */
+export function updatePipeQueue(
+  level: DataLevel,
+  waveIndex: number,
+  kind: 'spawnPipe' | 'pipe',
+  id: number,
+  items: readonly bigint[],
+): DataLevel {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  if (!w) return level;
+  syncPipesFromGrid(w);
+  const pipe = (kind === 'pipe' ? w.DataObjectPipes : w.DataObjectSpawnPipes).find((p) => p.ID === id);
+  if (!pipe) return level;
+  setPipeQueue(pipe, items);
+  return next;
+}
+
+function eraseCellInPlace(wave: DataWave, x: number, y: number): void {
+  const owner = findCellOwner(wave, x, y);
+  if (!owner) return;
+  if (owner.kind === 'megacrate') {
+    wave.DataObjectMegaCrates = wave.DataObjectMegaCrates.filter((b) => b.ID !== owner.megaCrate.ID);
+    return;
+  }
+  if (owner.kind === 'block') {
+    wave.DataMapTanks[owner.originY].Values[owner.originX] = EMPTY;
+    removeBlockIdFromConnections(wave, owner.info.ID);
+    return;
+  }
+  const m = owner.mechanic;
+  if (m === MechanicObject.SpawnPipe) {
+    const pid = convertDataSpawnPipe(owner.value);
+    wave.DataObjectSpawnPipes = wave.DataObjectSpawnPipes.filter((p) => p.ID !== pid);
+  } else if (m === MechanicObject.GlassPipe || m === MechanicObject.Pipe) {
+    const did = convertDataPipe(owner.value).id;
+    wave.DataObjectPipes = wave.DataObjectPipes.filter((p) => p.ID !== did);
+  }
+  wave.DataMapTanks[y].Values[x] = EMPTY;
+}
+
+export function eraseAt(level: DataLevel, waveIndex: number, x: number, y: number): DataLevel {
+  // Nothing to erase: keep the same level, so it does not become dirty or fill the undo history
+  const current = level.DataWaves[waveIndex];
+  const owner = current ? findCellOwner(current, x, y) : null;
+  if (!owner || (owner.kind === 'cell' && owner.mechanic === MechanicObject.Empty)) return level;
+  const next = cloneLevel(level);
+  eraseCellInPlace(next.DataWaves[waveIndex], x, y);
+  return next;
+}
+
+export function placeBlock(
+  level: DataLevel,
+  waveIndex: number,
+  originX: number,
+  originY: number,
+  partialInfo: Partial<DataBlockInfo>,
+  overwrite = true,
+): { level: DataLevel; placed: boolean; blockId?: number } {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  if (!w) return { level, placed: false };
+  const { columns, rows } = getWaveDimensions(w);
+
+  const info = createDefaultBlockInfo({
+    ...partialInfo,
+    ID: partialInfo.ID && partialInfo.ID > 0 ? partialInfo.ID : getNextFreeId(w, 'block'),
+  });
+  const cells = getBlockCells(originX, originY, info.BlockType, info.Direction);
+
+  for (const c of cells) {
+    if (c.x < 0 || c.y < 0 || c.x >= columns || c.y >= rows) {
+      return { level, placed: false };
+    }
+    if (!overwrite) {
+      const owner = findCellOwner(w, c.x, c.y);
+      if (owner && !(owner.kind === 'cell' && owner.mechanic === MechanicObject.Empty)) {
+        return { level, placed: false };
+      }
+    }
+  }
+
+  for (const c of cells) {
+    eraseCellInPlace(w, c.x, c.y);
+  }
+  // Ensure ID is still unique after possible erasures
+  if (!partialInfo.ID) info.ID = getNextFreeId(w, 'block');
+  w.DataMapTanks[originY].Values[originX] = getDataBlockInfo(info);
+  for (const c of cells) {
+    if (c.x !== originX || c.y !== originY) {
+      w.DataMapTanks[c.y].Values[c.x] = EMPTY;
+    }
+  }
+  return { level: next, placed: true, blockId: info.ID };
+}
+
+export function moveBlock(
+  level: DataLevel,
+  waveIndex: number,
+  oldOriginX: number,
+  oldOriginY: number,
+  newOriginX: number,
+  newOriginY: number,
+): DataLevel | null {
+  if (oldOriginX === newOriginX && oldOriginY === newOriginY) return level;
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  if (!w) return null;
+  const { columns, rows } = getWaveDimensions(w);
+  const val = w.DataMapTanks[oldOriginY]?.Values[oldOriginX];
+  if (val === undefined) return null;
+  const info = convertDataBlockInfo(val);
+  if (!info || info.HasUnknownShape) return null;
+
+  // Temporarily clear old origin
+  w.DataMapTanks[oldOriginY].Values[oldOriginX] = EMPTY;
+
+  const newCells = getBlockCells(newOriginX, newOriginY, info.BlockType, info.Direction);
+  for (const c of newCells) {
+    if (c.x < 0 || c.y < 0 || c.x >= columns || c.y >= rows) return null;
+    const owner = findCellOwner(w, c.x, c.y);
+    if (owner && !(owner.kind === 'cell' && owner.mechanic === MechanicObject.Empty)) {
+      return null;
+    }
+  }
+
+  w.DataMapTanks[newOriginY].Values[newOriginX] = val;
+  return next;
+}
+
+export function rotateBlockAt(level: DataLevel, waveIndex: number, x: number, y: number): DataLevel | null {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  if (!w) return null;
+  const owner = findCellOwner(w, x, y);
+  if (!owner || owner.kind !== 'block') return null;
+
+  const { columns, rows } = getWaveDimensions(w);
+  const rotatedInfo: DataBlockInfo = {
+    ...owner.info,
+    Direction: rotateDirectionCW(owner.info.Direction),
+  };
+
+  w.DataMapTanks[owner.originY].Values[owner.originX] = EMPTY;
+  const cells = getBlockCells(owner.originX, owner.originY, rotatedInfo.BlockType, rotatedInfo.Direction);
+  for (const c of cells) {
+    if (c.x < 0 || c.y < 0 || c.x >= columns || c.y >= rows) return null;
+    const hit = findCellOwner(w, c.x, c.y);
+    if (hit && !(hit.kind === 'cell' && hit.mechanic === MechanicObject.Empty)) return null;
+  }
+
+  w.DataMapTanks[owner.originY].Values[owner.originX] = getDataBlockInfo(rotatedInfo);
+  return next;
+}
+
+export function updateBlockInfo(
+  level: DataLevel,
+  waveIndex: number,
+  originX: number,
+  originY: number,
+  patch: Partial<DataBlockInfo>,
+): DataLevel | null {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  if (!w) return null;
+  const val = w.DataMapTanks[originY]?.Values[originX];
+  if (val === undefined) return null;
+  const cur = convertDataBlockInfo(val);
+  if (!cur) return null;
+
+  const updated: DataBlockInfo = { ...cur, ...patch };
+  const { columns, rows } = getWaveDimensions(w);
+  w.DataMapTanks[originY].Values[originX] = EMPTY;
+
+  const cells = getBlockCells(originX, originY, updated.BlockType, updated.Direction);
+  for (const c of cells) {
+    if (c.x < 0 || c.y < 0 || c.x >= columns || c.y >= rows) return null;
+    const hit = findCellOwner(w, c.x, c.y);
+    if (hit && !(hit.kind === 'cell' && hit.mechanic === MechanicObject.Empty)) return null;
+  }
+
+  w.DataMapTanks[originY].Values[originX] = getDataBlockInfo(updated);
+  return next;
+}
+
+export function placeCellMechanic(
+  level: DataLevel,
+  waveIndex: number,
+  x: number,
+  y: number,
+  mechanic: MechanicObject,
+  opts: { keyId?: number; hp?: number; direction?: DataDirection; defaultColor?: number } = {},
+): DataLevel {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  if (!w) return level;
+  const { columns, rows } = getWaveDimensions(w);
+  if (x < 0 || y < 0 || x >= columns || y >= rows) return level;
+
+  eraseCellInPlace(w, x, y);
+
+  switch (mechanic) {
+    case MechanicObject.Empty:
+      w.DataMapTanks[y].Values[x] = EMPTY;
+      break;
+    case MechanicObject.Wall:
+      w.DataMapTanks[y].Values[x] = WALL;
+      break;
+    case MechanicObject.StaticRock:
+      w.DataMapTanks[y].Values[x] = STATIC_ROCK;
+      break;
+    case MechanicObject.Lock:
+      w.DataMapTanks[y].Values[x] = getDataLock(Math.max(1, opts.keyId ?? 1));
+      break;
+    case MechanicObject.BrickWall:
+      w.DataMapTanks[y].Values[x] = getDataBrickWall(Math.max(1, opts.hp ?? 2));
+      break;
+    case MechanicObject.SpawnPipe: {
+      const id = getNextFreeId(w, 'spawnPipe');
+      w.DataMapTanks[y].Values[x] = getDataSpawnPipe(id);
+      syncPipesFromGrid(w);
+      setPipeQueue(w.DataObjectSpawnPipes.find((p) => p.ID === id)!, [getDataItem(opts.defaultColor ?? 3)]);
+      break;
+    }
+    case MechanicObject.GlassPipe:
+    case MechanicObject.Pipe: {
+      const id = getNextFreeId(w, 'pipe');
+      const dir = opts.direction ?? DataDirection.Down;
+      w.DataMapTanks[y].Values[x] = getDataPipe(id, dir, mechanic === MechanicObject.Pipe);
+      syncPipesFromGrid(w);
+      setPipeQueue(w.DataObjectPipes.find((p) => p.ID === id)!, [getDataItem(opts.defaultColor ?? 3)]);
+      break;
+    }
+    default:
+      break;
+  }
+  return next;
+}
+
+// ── Overlays ──
+
+export function setOneWayAt(
+  level: DataLevel,
+  waveIndex: number,
+  x: number,
+  y: number,
+  direction: DataDirection | null,
+): DataLevel {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  if (!w) return level;
+  w.DataObjectOneWays = w.DataObjectOneWays.filter((a) => !(a.Position.X === x && a.Position.Y === y));
+  if (direction !== null) {
+    w.DataObjectOneWays.push({ Position: { X: x, Y: y }, Direction: direction });
+  }
+  return next;
+}
+
+export function setGateAt(
+  level: DataLevel,
+  waveIndex: number,
+  x: number,
+  y: number,
+  colorId: number | null,
+): DataLevel {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  if (!w) return level;
+  w.DataObjectGates = w.DataObjectGates.filter((g) => !(g.Position.X === x && g.Position.Y === y));
+  if (colorId !== null && colorId > 0) {
+    w.DataObjectGates.push({ Position: { X: x, Y: y }, IDColor: colorId });
+  }
+  return next;
+}
+
+export function rotatePipeAt(level: DataLevel, waveIndex: number, x: number, y: number): DataLevel {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  if (!w) return level;
+  const val = w.DataMapTanks[y]?.Values[x];
+  if (val === undefined) return level;
+  const m = getMechanicObject(val);
+  if (m !== MechanicObject.GlassPipe && m !== MechanicObject.Pipe) return level;
+
+  const { id, direction } = convertDataPipe(val);
+  const nextDir = rotateDirectionCW(direction);
+  const isVertical = nextDir === DataDirection.Up || nextDir === DataDirection.Down;
+  w.DataMapTanks[y].Values[x] = getDataPipe(id, nextDir, m === MechanicObject.Pipe);
+
+  syncPipesFromGrid(w);
+
+  // Also re-orient any queued multi-cell bars belonging to this pipe so they stay valid!
+  const itemDir = isVertical ? DataDirection.Up : DataDirection.Right;
+  const pipe = w.DataObjectPipes.find((p) => p.ID === id);
+  if (pipe) {
+    pipe.ListObjects = pipe.ListObjects.map((o) => {
+      const it = convertDataItem(o.Id);
+      return it.valid ? { ...o, Id: getDataItem(it.idColor, it.blockType, itemDir) } : o;
+    });
+  }
+  return next;
+}
+
+export function placeMegaCrateAt(
+  level: DataLevel,
+  waveIndex: number,
+  x: number,
+  y: number,
+  count = 3,
+  overwrite = false,
+): { level: DataLevel; placed: boolean } {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  if (!w) return { level, placed: false };
+  const { columns, rows } = getWaveDimensions(w);
+  if (x < 0 || y < 0 || x + 2 > columns || y + 2 > rows) return { level, placed: false };
+
+  if (!overwrite) {
+    for (let dy = 0; dy < 2; dy++) {
+      for (let dx = 0; dx < 2; dx++) {
+        const owner = findCellOwner(w, x + dx, y + dy);
+        if (owner && !(owner.kind === 'cell' && owner.mechanic === MechanicObject.Empty)) {
+          return { level, placed: false };
+        }
+      }
+    }
+  }
+
+  for (let dy = 0; dy < 2; dy++) {
+    for (let dx = 0; dx < 2; dx++) {
+      eraseCellInPlace(w, x + dx, y + dy);
+    }
+  }
+  const id = getNextFreeId(w, 'megacrate');
+  w.DataObjectMegaCrates.push({ ID: id, Position: { X: x, Y: y }, Arena: { X: 2, Y: 2 }, Count: Math.max(1, count) });
+  return { level: next, placed: true };
+}
+
+export function updateMegaCrate(level: DataLevel, waveIndex: number, id: number, count: number): DataLevel {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  if (!w) return level;
+  const b = w.DataObjectMegaCrates.find((item) => item.ID === id);
+  if (b) b.Count = Math.max(1, count);
+  return next;
+}
+
+export function removeMegaCrate(level: DataLevel, waveIndex: number, id: number): DataLevel {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  if (!w) return level;
+  w.DataObjectMegaCrates = w.DataObjectMegaCrates.filter((b) => b.ID !== id);
+  return next;
+}
+
+export function placeElevator(
+  level: DataLevel,
+  waveIndex: number,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  defaultColor = 3,
+): DataLevel {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  if (!w) return level;
+  const { columns, rows } = getWaveDimensions(w);
+  const clampedW = Math.max(1, Math.min(width, columns - x));
+  const clampedH = Math.max(1, Math.min(height, rows - y));
+  const id = getNextFreeId(w, 'elevator');
+  w.DataObjectElevators.push({
+    ID: id,
+    Position: { X: x, Y: y },
+    Arena: { X: clampedW, Y: clampedH },
+    HidePreview: false,
+    ListObjects: [{ X: 0, Y: 0, Order: 0, Id: getDataItem(defaultColor, BlockType.Block1x1, DataDirection.Up, 0) }],
+  });
+  return next;
+}
+
+export function updateElevator(level: DataLevel, waveIndex: number, updated: DataObjectElevator): DataLevel {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  if (!w) return level;
+  const idx = w.DataObjectElevators.findIndex((e) => e.ID === updated.ID);
+  if (idx >= 0) w.DataObjectElevators[idx] = { ...updated, ListObjects: updated.ListObjects.map((o) => ({ ...o })) };
+  return next;
+}
+
+export function removeElevator(level: DataLevel, waveIndex: number, id: number): DataLevel {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  if (!w) return level;
+  w.DataObjectElevators = w.DataObjectElevators.filter((e) => e.ID !== id);
+  return next;
+}
+
+export function addConnection(level: DataLevel, waveIndex: number, blockIds: number[]): DataLevel {
+  const unique = [...new Set(blockIds)].filter((id) => id > 0).slice(0, 2);
+  if (unique.length !== 2) return level;
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  if (!w) return level;
+  // Each block can belong to at most one 2-block wooden plank connection
+  const set = new Set(unique);
+  w.DataConnections = w.DataConnections.filter((c) => !c.ListIDObjects.some((id) => set.has(id)));
+  w.DataConnections.push({ ListIDObjects: unique });
+  return next;
+}
+
+export function placeCurtain(
+  level: DataLevel,
+  waveIndex: number,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  requireScore = 2,
+): DataLevel {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  if (!w) return level;
+  const { columns, rows } = getWaveDimensions(w);
+  const clampedW = Math.max(1, Math.min(width, columns - x));
+  const clampedH = Math.max(1, Math.min(height, rows - y));
+  const id = getNextFreeId(w, 'curtain');
+  w.DataObjectCurtains.push({
+    ID: id,
+    Position: { X: x, Y: y },
+    Arena: { X: clampedW, Y: clampedH },
+    RequireScore: Math.max(1, requireScore),
+  });
+  return next;
+}
+
+export function updateCurtain(level: DataLevel, waveIndex: number, id: number, requireScore: number): DataLevel {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  if (!w) return level;
+  const c = w.DataObjectCurtains.find((item) => item.ID === id);
+  if (c) c.RequireScore = Math.max(1, requireScore);
+  return next;
+}
+
+export function removeCurtain(level: DataLevel, waveIndex: number, id: number): DataLevel {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  if (!w) return level;
+  w.DataObjectCurtains = w.DataObjectCurtains.filter((c) => c.ID !== id);
+  return next;
+}
+
+export function removeConnectionAt(level: DataLevel, waveIndex: number, index: number): DataLevel {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  if (!w) return level;
+  w.DataConnections.splice(index, 1);
+  return next;
+}
+
+// ── Bus Queue Operations ──
+
+export function addBus(level: DataLevel, waveIndex: number, colorId: number, capacity = 4): DataLevel {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  if (!w) return level;
+  const id = getNextFreeId(w, 'bus');
+  w.DataBusQueue.push(getDataBus(capacity, colorId, id, BusType.Normal));
+  return next;
+}
+
+export function updateBus(
+  level: DataLevel,
+  waveIndex: number,
+  busIndex: number,
+  colorId: number,
+  capacity: number,
+  meta?: DataObjectBusMeta | null,
+): DataLevel {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  if (!w || busIndex < 0 || busIndex >= w.DataBusQueue.length) return level;
+  const existing = convertDataBus(w.DataBusQueue[busIndex]);
+  w.DataBusQueue[busIndex] = getDataBus(capacity, colorId, existing.id, existing.type);
+
+  const curMeta =
+    meta !== undefined
+      ? meta
+      : w.DataObjectBusMetas.find((m) => m.BusID === existing.id) ?? null;
+
+  w.DataObjectBusMetas = w.DataObjectBusMetas.filter((m) => m.BusID !== existing.id);
+  if (curMeta) {
+    const fixedMeta: DataObjectBusMeta = {
+      BusID: existing.id,
+      IDColorSecondary: curMeta.IDColorSecondary,
+      PreSeatedCount: Math.max(0, Math.min(capacity, curMeta.PreSeatedCount)),
+      ListIDColors:
+        curMeta.ListIDColors.length === 0
+          ? []
+          : curMeta.ListIDColors.length >= capacity
+            ? curMeta.ListIDColors.slice(0, capacity)
+            : [...curMeta.ListIDColors, ...new Array<number>(capacity - curMeta.ListIDColors.length).fill(colorId)],
+    };
+    if (!isBusMetaDefault(fixedMeta)) {
+      w.DataObjectBusMetas.push(fixedMeta);
+    }
+  }
+  return next;
+}
+
+export function removeBus(level: DataLevel, waveIndex: number, busIndex: number): DataLevel {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  if (!w || busIndex < 0 || busIndex >= w.DataBusQueue.length) return level;
+  const { id } = convertDataBus(w.DataBusQueue[busIndex]);
+  w.DataBusQueue.splice(busIndex, 1);
+  w.DataObjectBusMetas = w.DataObjectBusMetas.filter((m) => m.BusID !== id);
+  return next;
+}
+
+export function reorderBus(level: DataLevel, waveIndex: number, fromIndex: number, toIndex: number): DataLevel {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  if (!w) return level;
+  if (fromIndex < 0 || toIndex < 0 || fromIndex >= w.DataBusQueue.length || toIndex >= w.DataBusQueue.length) {
+    return level;
+  }
+  const [item] = w.DataBusQueue.splice(fromIndex, 1);
+  w.DataBusQueue.splice(toIndex, 0, item);
+  return next;
+}
+
+/**
+ * Splits a passenger count into allowed bus capacities (e.g. [6, 5, 4, 3, 2]) using DP.
+ */
+function splitIntoBusCapacities(total: number, allowed: readonly number[]): number[] {
+  if (total <= 0) return [];
+  const caps = [...allowed].sort((a, b) => b - a);
+  const dp: Array<number[] | null> = new Array(total + 1).fill(null);
+  dp[0] = [];
+  for (let s = 1; s <= total; s++) {
+    for (const c of caps) {
+      if (s >= c && dp[s - c] !== null) {
+        const cand = [...dp[s - c]!, c];
+        if (!dp[s] || cand.length < dp[s]!.length) {
+          dp[s] = cand;
+        }
+      }
+    }
+  }
+  if (dp[total]) return dp[total]!;
+  // Fallback greedy if count is 1 (no 1-seat bus exists)
+  const out: number[] = [];
+  let rem = total;
+  for (const c of caps) {
+    while (rem >= c) {
+      out.push(c);
+      rem -= c;
+    }
+  }
+  if (rem > 0) out.push(rem);
+  return out;
+}
+
+/**
+ * Auto-generates a balanced DataBusQueue for the given wave, matching exact per-color passenger counts.
+ * Interleaves colors round-robin so consecutive buses vary naturally.
+ */
+export function autoFillBuses(
+  level: DataLevel,
+  waveIndex: number,
+  allowedCapacities: readonly number[] = GAME_COMPAT.BUS_CAPACITIES,
+): DataLevel {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  if (!w) return level;
+
+  // Clear existing queue for this wave before computing balance
+  w.DataBusQueue = [];
+  w.DataObjectBusMetas = [];
+  const balance = computePassengerBalance(next, waveIndex);
+
+  const queuesByColor: Array<{ colorId: number; sizes: number[] }> = [];
+  for (const row of balance.rows) {
+    if (row.totalPassengers > 0) {
+      queuesByColor.push({
+        colorId: row.colorId,
+        sizes: splitIntoBusCapacities(row.totalPassengers, allowedCapacities),
+      });
+    }
+  }
+
+  // Round-robin interleave across colors
+  let busId = 1;
+  let remaining = true;
+  while (remaining) {
+    remaining = false;
+    for (const q of queuesByColor) {
+      const cap = q.sizes.shift();
+      if (cap !== undefined) {
+        w.DataBusQueue.push(getDataBus(cap, q.colorId, busId++, BusType.Normal));
+        remaining = true;
+      }
+    }
+  }
+
+  return next;
+}
+
+// ── Grid Resize, Trim, Color Swap, Mirror, Reassign IDs ──
+
+export function resizeGridEdge(
+  level: DataLevel,
+  edge: 'top' | 'bottom' | 'left' | 'right',
+  delta: 1 | -1,
+  fillValue: bigint = EMPTY,
+): DataLevel {
+  const { columns, rows } = getLevelDimensions(level);
+  const newCols = edge === 'left' || edge === 'right' ? columns + delta : columns;
+  const newRows = edge === 'top' || edge === 'bottom' ? rows + delta : rows;
+  if (
+    newCols < GAME_COMPAT.MIN_GRID_SIZE ||
+    newCols > GAME_COMPAT.MAX_GRID_SIZE ||
+    newRows < GAME_COMPAT.MIN_GRID_SIZE ||
+    newRows > GAME_COMPAT.MAX_GRID_SIZE
+  ) {
+    return level;
+  }
+
+  const next = cloneLevel(level);
+  const shiftX = edge === 'left' ? delta : 0;
+  const shiftY = edge === 'bottom' ? delta : 0;
+
+  for (const w of next.DataWaves) {
+    // 1. Resize DataMapTanks (remember row 0 = bottom, row R-1 = top!)
+    if (edge === 'top') {
+      if (delta === 1) w.DataMapTanks.push({ Values: new Array<bigint>(columns).fill(fillValue) });
+      else w.DataMapTanks.pop();
+    } else if (edge === 'bottom') {
+      if (delta === 1) w.DataMapTanks.unshift({ Values: new Array<bigint>(columns).fill(fillValue) });
+      else w.DataMapTanks.shift();
+    } else if (edge === 'right') {
+      for (const r of w.DataMapTanks) {
+        if (delta === 1) r.Values.push(fillValue);
+        else r.Values.pop();
+      }
+    } else if (edge === 'left') {
+      for (const r of w.DataMapTanks) {
+        if (delta === 1) r.Values.unshift(fillValue);
+        else r.Values.shift();
+      }
+    }
+
+    // 2. Prune out-of-bounds multi-cell blocks & orphan references when shrinking
+    if (delta === -1) {
+      const remainingBlockIds = new Set<number>();
+      for (let ry = 0; ry < newRows; ry++) {
+        for (let rx = 0; rx < newCols; rx++) {
+          const v = w.DataMapTanks[ry].Values[rx];
+          if (v <= 0n) continue;
+          const info = convertDataBlockInfo(v);
+          if (!info || info.HasUnknownShape) continue;
+          const cells = getBlockCells(rx, ry, info.BlockType, info.Direction);
+          if (cells.some((c) => c.x < 0 || c.y < 0 || c.x >= newCols || c.y >= newRows)) {
+            w.DataMapTanks[ry].Values[rx] = EMPTY;
+          } else {
+            remainingBlockIds.add(info.ID);
+          }
+        }
+      }
+      w.DataConnections = w.DataConnections.filter(
+        (c) => c.ListIDObjects.length === 2 && c.ListIDObjects.every((id) => remainingBlockIds.has(id)),
+      );
+    }
+    syncPipesFromGrid(w);
+
+    // 3. Shift overlays & prune out-of-bounds
+    w.DataObjectOneWays = w.DataObjectOneWays.map((a) => ({
+      ...a,
+      Position: { X: a.Position.X + shiftX, Y: a.Position.Y + shiftY },
+    })).filter((a) => a.Position.X >= 0 && a.Position.X < newCols && a.Position.Y >= 0 && a.Position.Y < newRows);
+
+    w.DataObjectGates = w.DataObjectGates.map((g) => ({
+      ...g,
+      Position: { X: g.Position.X + shiftX, Y: g.Position.Y + shiftY },
+    })).filter((g) => g.Position.X >= 0 && g.Position.X < newCols && g.Position.Y >= 0 && g.Position.Y < newRows);
+
+    w.DataObjectMegaCrates = w.DataObjectMegaCrates.map((b) => ({
+      ...b,
+      Position: { X: b.Position.X + shiftX, Y: b.Position.Y + shiftY },
+    })).filter(
+      (b) =>
+        b.Position.X >= 0 &&
+        b.Position.Y >= 0 &&
+        b.Position.X + b.Arena.X <= newCols &&
+        b.Position.Y + b.Arena.Y <= newRows,
+    );
+
+    w.DataObjectElevators = w.DataObjectElevators.map((e) => ({
+      ...e,
+      Position: { X: e.Position.X + shiftX, Y: e.Position.Y + shiftY },
+    })).filter(
+      (e) =>
+        e.Position.X >= 0 &&
+        e.Position.Y >= 0 &&
+        e.Position.X + e.Arena.X <= newCols &&
+        e.Position.Y + e.Arena.Y <= newRows,
+    );
+
+    w.DataObjectCurtains = w.DataObjectCurtains.map((c) => ({
+      ...c,
+      Position: { X: c.Position.X + shiftX, Y: c.Position.Y + shiftY },
+    })).filter(
+      (c) =>
+        c.Position.X >= 0 &&
+        c.Position.Y >= 0 &&
+        c.Position.X + c.Arena.X <= newCols &&
+        c.Position.Y + c.Arena.Y <= newRows,
+    );
+  }
+
+  return next;
+}
+
+export function autoTrimWalls(level: DataLevel): DataLevel {
+  let cur = level;
+  const allWavesRowIsWall = (lvl: DataLevel, rowIdx: number) =>
+    lvl.DataWaves.every((w) => w.DataMapTanks[rowIdx].Values.every((v) => v === WALL));
+  const allWavesColIsWall = (lvl: DataLevel, colIdx: number) =>
+    lvl.DataWaves.every((w) => w.DataMapTanks.every((r) => r.Values[colIdx] === WALL));
+
+  while (getLevelDimensions(cur).rows > GAME_COMPAT.MIN_GRID_SIZE && allWavesRowIsWall(cur, getLevelDimensions(cur).rows - 1)) {
+    cur = resizeGridEdge(cur, 'top', -1);
+  }
+  while (getLevelDimensions(cur).rows > GAME_COMPAT.MIN_GRID_SIZE && allWavesRowIsWall(cur, 0)) {
+    cur = resizeGridEdge(cur, 'bottom', -1);
+  }
+  while (getLevelDimensions(cur).columns > GAME_COMPAT.MIN_GRID_SIZE && allWavesColIsWall(cur, getLevelDimensions(cur).columns - 1)) {
+    cur = resizeGridEdge(cur, 'right', -1);
+  }
+  while (getLevelDimensions(cur).columns > GAME_COMPAT.MIN_GRID_SIZE && allWavesColIsWall(cur, 0)) {
+    cur = resizeGridEdge(cur, 'left', -1);
+  }
+  return cur;
+}
+
+export function swapColors(
+  level: DataLevel,
+  fromColor: number,
+  toColor: number,
+  bidirectional = true,
+): DataLevel {
+  if (fromColor === toColor || fromColor <= 0 || toColor <= 0) return level;
+  const mapColor = (c: number) => {
+    if (c === fromColor) return toColor;
+    if (bidirectional && c === toColor) return fromColor;
+    return c;
+  };
+  const next = cloneLevel(level);
+  for (const w of next.DataWaves) {
+    for (const r of w.DataMapTanks) {
+      for (let x = 0; x < r.Values.length; x++) {
+        const info = convertDataBlockInfo(r.Values[x]);
+        if (!info) continue;
+        info.IDColor = mapColor(info.IDColor);
+        if (info.InnerColor > 0) info.InnerColor = mapColor(info.InnerColor);
+        if (info.LockColor > 0) info.LockColor = mapColor(info.LockColor);
+        if (info.CrateColor > 0) info.CrateColor = mapColor(info.CrateColor);
+        r.Values[x] = getDataBlockInfo(info);
+      }
+    }
+    for (const p of [...w.DataObjectSpawnPipes, ...w.DataObjectPipes]) {
+      for (const o of p.ListObjects) {
+        const it = convertDataItem(o.Id);
+        if (it.valid) o.Id = getDataItem(mapColor(it.idColor), it.blockType, it.direction, it.id);
+      }
+    }
+    for (const e of w.DataObjectElevators) {
+      for (const q of e.ListObjects) {
+        const info = convertDataBlockInfo(q.Id);
+        if (!info) continue;
+        if (info.IDColor > 0) info.IDColor = mapColor(info.IDColor);
+        if (info.InnerColor > 0) info.InnerColor = mapColor(info.InnerColor);
+        if (info.LockColor > 0) info.LockColor = mapColor(info.LockColor);
+        if (info.CrateColor > 0) info.CrateColor = mapColor(info.CrateColor);
+        q.Id = getDataBlockInfo(info);
+      }
+    }
+    for (const g of w.DataObjectGates) g.IDColor = mapColor(g.IDColor);
+    w.DataBusQueue = w.DataBusQueue.map((bv) => {
+      const b = convertDataBus(bv);
+      return getDataBus(b.capacity, mapColor(b.idColor), b.id, b.type);
+    });
+    for (const m of w.DataObjectBusMetas) {
+      if (m.IDColorSecondary > 0) m.IDColorSecondary = mapColor(m.IDColorSecondary);
+      m.ListIDColors = m.ListIDColors.map(mapColor);
+    }
+  }
+  return next;
+}
+
+export function mirrorHorizontal(level: DataLevel): DataLevel {
+  const next = cloneLevel(level);
+  const { columns, rows } = getLevelDimensions(next);
+
+  for (const w of next.DataWaves) {
+    const newGrid = Array.from({ length: rows }, () => new Array<bigint>(columns).fill(EMPTY));
+
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < columns; x++) {
+        const v = w.DataMapTanks[y].Values[x];
+        if (v === EMPTY) continue;
+        const m = getMechanicObject(v);
+        if (m === MechanicObject.GlassPipe || m === MechanicObject.Pipe) {
+          const d = convertDataPipe(v);
+          newGrid[y][columns - 1 - x] = getDataPipe(
+            d.id,
+            mirrorDirectionHorizontal(d.direction),
+            m === MechanicObject.Pipe,
+          );
+          continue;
+        }
+        const info = convertDataBlockInfo(v);
+        if (!info || info.HasUnknownShape) {
+          newGrid[y][columns - 1 - x] = v;
+          continue;
+        }
+        const origCells = getBlockCells(x, y, info.BlockType, info.Direction);
+        const mirroredCells = origCells.map((c) => ({ x: columns - 1 - c.x, y: c.y }));
+        const found = findBlockShapeFromDataCells(mirroredCells);
+        if (found) {
+          info.BlockType = found.type;
+          info.Direction = found.direction;
+          newGrid[found.origin.y][found.origin.x] = getDataBlockInfo(info);
+        }
+      }
+    }
+
+    w.DataMapTanks = newGrid.map((vals) => ({ Values: vals }));
+    syncPipesFromGrid(w);
+
+    for (const a of w.DataObjectOneWays) {
+      a.Position.X = columns - 1 - a.Position.X;
+      a.Direction = mirrorDirectionHorizontal(a.Direction);
+    }
+    for (const g of w.DataObjectGates) {
+      g.Position.X = columns - 1 - g.Position.X;
+    }
+    for (const b of w.DataObjectMegaCrates) {
+      b.Position.X = columns - b.Position.X - b.Arena.X;
+    }
+    for (const e of w.DataObjectElevators) {
+      e.Position.X = columns - e.Position.X - e.Arena.X;
+      for (const q of e.ListObjects) {
+        const info = convertDataBlockInfo(q.Id);
+        if (info && !info.HasUnknownShape) {
+          const origCells = getBlockCells(q.X, q.Y, info.BlockType, info.Direction);
+          const mirroredCells = origCells.map((c) => ({ x: e.Arena.X - 1 - c.x, y: c.y }));
+          const found = findBlockShapeFromDataCells(mirroredCells);
+          if (found) {
+            info.BlockType = found.type;
+            info.Direction = found.direction;
+            q.X = found.origin.x;
+            q.Y = found.origin.y;
+            q.Id = getDataBlockInfo(info);
+            continue;
+          }
+        }
+        q.X = e.Arena.X - 1 - q.X;
+      }
+    }
+    for (const c of w.DataObjectCurtains) {
+      c.Position.X = columns - c.Position.X - c.Arena.X;
+    }
+  }
+  return next;
+}
+
+export function reassignAllIds(level: DataLevel): DataLevel {
+  const next = cloneLevel(level);
+  for (const w of next.DataWaves) {
+    const blockMap = new Map<number, number>();
+    const spawnPipeMap = new Map<number, number>();
+    const pipeMap = new Map<number, number>();
+    let nextBlockId = 1;
+    let nextSpawnPipeId = 1;
+    let nextPipeId = 1;
+
+    for (const r of w.DataMapTanks) {
+      for (let x = 0; x < r.Values.length; x++) {
+        const v = r.Values[x];
+        const m = getMechanicObject(v);
+        if (m === MechanicObject.SpawnPipe) {
+          const oldId = convertDataSpawnPipe(v);
+          const newId = nextSpawnPipeId++;
+          spawnPipeMap.set(oldId, newId);
+          r.Values[x] = getDataSpawnPipe(newId);
+        } else if (m === MechanicObject.GlassPipe || m === MechanicObject.Pipe) {
+          const d = convertDataPipe(v);
+          const newId = nextPipeId++;
+          pipeMap.set(d.id, newId);
+          r.Values[x] = getDataPipe(newId, d.direction, m === MechanicObject.Pipe);
+        } else {
+          const info = convertDataBlockInfo(v);
+          if (info) {
+            const newId = nextBlockId++;
+            blockMap.set(info.ID, newId);
+            info.ID = newId;
+            r.Values[x] = getDataBlockInfo(info);
+          }
+        }
+      }
+    }
+
+    w.DataConnections = w.DataConnections.map((c) => ({
+      ListIDObjects: c.ListIDObjects.map((old) => blockMap.get(old) ?? old),
+    }));
+
+    for (const p of w.DataObjectSpawnPipes) p.ID = spawnPipeMap.get(p.ID) ?? p.ID;
+    for (const p of w.DataObjectPipes) p.ID = pipeMap.get(p.ID) ?? p.ID;
+    syncPipesFromGrid(w);
+
+    w.DataObjectMegaCrates.forEach((b, idx) => {
+      b.ID = idx + 1;
+    });
+    w.DataObjectElevators.forEach((e, idx) => {
+      e.ID = idx + 1;
+    });
+    w.DataObjectCurtains.forEach((c, idx) => {
+      c.ID = idx + 1;
+    });
+
+    const busMap = new Map<number, number>();
+    w.DataBusQueue = w.DataBusQueue.map((bv, idx) => {
+      const b = convertDataBus(bv);
+      const newId = idx + 1;
+      busMap.set(b.id, newId);
+      return getDataBus(b.capacity, b.idColor, newId, b.type);
+    });
+    for (const m of w.DataObjectBusMetas) {
+      m.BusID = busMap.get(m.BusID) ?? m.BusID;
+    }
+  }
+  return next;
+}
+
+// ── Wave CRUD ──
+
+export function addWave(level: DataLevel): DataLevel {
+  const next = cloneLevel(level);
+  const { columns, rows } = getLevelDimensions(next);
+  next.DataWaves.push(createEmptyWave(columns || 6, rows || 6));
+  return next;
+}
+
+export function duplicateWave(level: DataLevel, waveIndex: number): DataLevel {
+  const next = cloneLevel(level);
+  const src = next.DataWaves[waveIndex];
+  if (!src) return level;
+  next.DataWaves.splice(waveIndex + 1, 0, cloneWave(src));
+  return next;
+}
+
+export function deleteWave(level: DataLevel, waveIndex: number): DataLevel {
+  if (level.DataWaves.length <= 1) return level;
+  const next = cloneLevel(level);
+  next.DataWaves.splice(waveIndex, 1);
+  return next;
+}

@@ -1,0 +1,242 @@
+[
+  {
+    "id": 1,
+    "name": "Beige",
+    "hex": "#F5DBA8",
+    "busHex": "#F5DBA8",
+    "shadowHex": "#B89757",
+    "hat": 0
+  },
+  {
+    "id": 2,
+    "name": "Black",
+    "hex": "#2F2F35",
+    "busHex": "#2F2F35",
+    "shadowHex": "#1C1C28",
+    "hat": 0
+  },
+  {
+    "id": 3,
+    "name": "Blue",
+    "hex": "#188FFF",
+    "busHex": "#188FFF",
+    "shadowHex": "#0063BF",
+    "hat": 2
+  },
+  {
+    "id": 4,
+    "name": "Brown",
+    "hex": "#8A4B2D",
+    "busHex": "#8A4B2D",
+    "shadowHex": "#682404",
+    "hat": 0
+  },
+  {
+    "id": 5,
+    "name": "DarkGreen",
+    "hex": "#1E6B3C",
+    "busHex": "#1E6B3C",
+    "shadowHex": "#00501F",
+    "hat": 0
+  },
+  {
+    "id": 6,
+    "name": "Green",
+    "hex": "#3FD13A",
+    "busHex": "#3FD13A",
+    "shadowHex": "#059D00",
+    "hat": 0
+  },
+  {
+    "id": 7,
+    "name": "Orange",
+    "hex": "#FF881B",
+    "busHex": "#FF881B",
+    "shadowHex": "#BF5B00",
+    "hat": 4
+  },
+  {
+    "id": 8,
+    "name": "Pink",
+    "hex": "#FF6AC6",
+    "busHex": "#FF6AC6",
+    "shadowHex": "#BF1C81",
+    "hat": 0
+  },
+  {
+    "id": 9,
+    "name": "Purple",
+    "hex": "#AC56FF",
+    "busHex": "#AC56FF",
+    "shadowHex": "#660ABF",
+    "hat": 3
+  },
+  {
+    "id": 10,
+    "name": "Red",
+    "hex": "#FF2D55",
+    "busHex": "#DF4354",
+    "shadowHex": "#BF0024",
+    "hat": 0
+  },
+  {
+    "id": 11,
+    "name": "Turquoise",
+    "hex": "#14D9B4",
+    "busHex": "#14D9B4",
+    "shadowHex": "#00A384",
+    "hat": 0
+  },
+  {
+    "id": 12,
+    "name": "Yellow",
+    "hex": "#FFE01A",
+    "busHex": "#FFE01A",
+    "shadowHex": "#BFA500",
+    "hat": 1
+  },
+  {
+    "id": 13,
+    "name": "White",
+    "hex": "#F9F5FF",
+    "busHex": "#F9F5FF",
+    "shadowHex": "#C5C3D8",
+    "hat": 0
+  },
+  {
+    "id": 14,
+    "name": "Gray",
+    "hex": "#8E95A1",
+    "busHex": "#8E95A1",
+    "shadowHex": "#777882",
+    "hat": 0
+  },
+  {
+    "id": 15,
+    "name": "DarkGray",
+    "hex": "#62666F",
+    "busHex": "#62666F",
+    "shadowHex": "#3B4353",
+    "hat": 0
+  },
+  {
+    "id": 16,
+    "name": "Lilac",
+    "hex": "#C79BF2",
+    "busHex": "#C79BF2",
+    "shadowHex": "#814CB5",
+    "hat": 0
+  },
+  {
+    "id": 17,
+    "name": "Champagne",
+    "hex": "#C9A46A",
+    "busHex": "#C9A46A",
+    "shadowHex": "#976D2B",
+    "hat": 0
+  },
+  {
+    "id": 18,
+    "name": "DarkRed",
+    "hex": "#A0131C",
+    "busHex": "#A0131C",
+    "shadowHex": "#780007",
+    "hat": 0
+  },
+  {
+    "id": 19,
+    "name": "Greenish",
+    "hex": "#C6F03A",
+    "busHex": "#C6F03A",
+    "shadowHex": "#8AB400",
+    "hat": 0
+  },
+  {
+    "id": 20,
+    "name": "Orangish",
+    "hex": "#FFB27A",
+    "busHex": "#FFB27A",
+    "shadowHex": "#BF692B",
+    "hat": 0
+  },
+  {
+    "id": 21,
+    "name": "Golden",
+    "hex": "#DFBB38",
+    "busHex": "#DFBB38",
+    "shadowHex": "#A78300",
+    "hat": 0
+  },
+  {
+    "id": 22,
+    "name": "DarkBlue",
+    "hex": "#1B62DF",
+    "busHex": "#1B62DF",
+    "shadowHex": "#003DA7",
+    "hat": 0
+  },
+  {
+    "id": 23,
+    "name": "DarkPurple",
+    "hex": "#5317C3",
+    "busHex": "#5317C3",
+    "shadowHex": "#330092",
+    "hat": 0
+  },
+  {
+    "id": 24,
+    "name": "Emerald",
+    "hex": "#00A86B",
+    "busHex": "#00A86B",
+    "shadowHex": "#007E50",
+    "hat": 0
+  },
+  {
+    "id": 25,
+    "name": "Gypsy",
+    "hex": "#BE1787",
+    "busHex": "#BE1787",
+    "shadowHex": "#8E005F",
+    "hat": 0
+  },
+  {
+    "id": 26,
+    "name": "Lavender",
+    "hex": "#8BA7EF",
+    "busHex": "#8BA7EF",
+    "shadowHex": "#3F5FB3",
+    "hat": 0
+  },
+  {
+    "id": 27,
+    "name": "PowderPink",
+    "hex": "#FFA6D5",
+    "busHex": "#FFA6D5",
+    "shadowHex": "#BF528C",
+    "hat": 0
+  },
+  {
+    "id": 28,
+    "name": "Salmon",
+    "hex": "#FA8072",
+    "busHex": "#FA8072",
+    "shadowHex": "#BB3425",
+    "hat": 0
+  },
+  {
+    "id": 29,
+    "name": "Terracotta",
+    "hex": "#D0603F",
+    "busHex": "#D0603F",
+    "shadowHex": "#9C2502",
+    "hat": 0
+  },
+  {
+    "id": 30,
+    "name": "Ice",
+    "hex": "#9EE6FF",
+    "busHex": "#9EE6FF",
+    "shadowHex": "#4BA1BF",
+    "hat": 0
+  }
+]

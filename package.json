@@ -1,0 +1,38 @@
+{
+  "name": "buspop-level-tool",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Web Level Data Editor, Playtester, Validator & Solution Guide for BusPopGame",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "build:web": "tsc -b && vite build --mode web",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "sync:colors": "node scripts/sync-colors.mjs",
+    "scan:levels": "vite-node scripts/scan-levels.ts"
+  },
+  "dependencies": {
+    "immer": "^10.1.1",
+    "lucide-react": "^0.511.0",
+    "pako": "^2.1.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zustand": "^5.0.5"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.7",
+    "@types/node": "^22.15.3",
+    "@types/pako": "^2.0.3",
+    "@types/react": "^19.1.4",
+    "@types/react-dom": "^19.1.4",
+    "@vitejs/plugin-react": "^4.5.0",
+    "tailwindcss": "^4.1.7",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.1.4"
+  }
+}

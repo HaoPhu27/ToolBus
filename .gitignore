@@ -1,0 +1,12 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.DS_Store
+*.log
+.ai-logs/
+
+# Local working data, not part of the tool
+/.claude/
+/backup/
+/BusPop_Levels_*/
+/Viet_Buspop-*

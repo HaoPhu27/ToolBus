@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/jpeg" href="./public/buspop-icon.jpg" />
+  <title>Hướng dẫn sử dụng — BusPop Level Studio</title>
+  <style>
+    body { margin: 0; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #090A0E; color: #F5F7FA; line-height: 1.6; }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 36px 24px 64px; }
+    h1 { font-size: 28px; margin: 0 0 8px; }
+    h2 { font-size: 18px; margin: 32px 0 12px; color: #66B2FF; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 6px; }
+    p, li { color: #C7CFDF; font-size: 14px; }
+    .card { background: #14161D; border: 1px solid rgba(255,255,255,0.1); border-radius: 14px; padding: 18px 20px; margin: 14px 0; }
+    code { background: #20232D; padding: 2px 6px; border-radius: 5px; font-family: Consolas, monospace; color: #9FD7FF; font-size: 13px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+    th, td { border: 1px solid rgba(255,255,255,0.1); padding: 8px 10px; text-align: left; }
+    th { background: #181A21; color: #FFFFFF; }
+    kbd { background: #20232D; border: 1px solid rgba(255,255,255,0.2); border-radius: 5px; padding: 1px 6px; font-family: monospace; font-size: 12px; color: #FFFFFF; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>BusPop Level Studio — Hướng dẫn sử dụng</h1>
+    <p>Công cụ web biên tập, kiểm tra, chơi thử và hướng dẫn giải level chuẩn <strong>DataLevel Version 3</strong> cho <strong>BusPopGame</strong>.</p>
+
+    <h2>1. Khởi chạy & Chọn thư mục</h2>
+    <div class="card">
+      <ul>
+        <li>Double-click <code>Start_Tool.bat</code> để tự động mở tool trên trình duyệt (<code>http://localhost:5174</code>).</li>
+        <li>Lần đầu mở trên máy mới, tool sẽ mở hộp thoại <strong>Cấu hình thư mục Level</strong> để từng thành viên tự chọn thư mục <strong>Read</strong> và <strong>Export</strong> theo đúng ổ đĩa trên máy mình (lưu riêng tại <code>~/.buspop-tool.settings.json</code>, không xung đột SVN/Git).</li>
+        <li>Có thể đổi nhanh Read/Export Folder bất kỳ lúc nào trực tiếp trên thanh <strong>PathBar</strong> (Browse / dán đường dẫn / checkbox <strong>Same as read</strong>) hoặc bấm nút <strong>Folders</strong> / <strong>⚙ Settings</strong>.</li>
+        <li>Tool ghi file <code>Level_{id}.json</code> byte-for-byte khớp với <code>DataLevelIO.ToJson</code> của Unity (không sinh diff rác SVN).</li>
+      </ul>
+    </div>
+
+    <h2>2. Vẽ bàn chơi, 11 hình khối & 21 Mechanics</h2>
+    <div class="card">
+      <ul>
+        <li><strong>Toạ độ:</strong> <code>row 0</code> luôn nằm ở <strong>đáy bàn</strong> (sát hàng chờ & 2 bến xe buýt).</li>
+        <li><strong>Chọn màu & hình:</strong> Bảng 30 màu chuẩn Unity (đồng bộ qua <code>npm run sync:colors</code>) + 11 <code>BlockType</code> + xoay hướng 90° (số lưu trong data: <code>0 Up, 1 Down, 2 Left, 3 Right</code>).</li>
+        <li><strong>Vẽ nhanh:</strong> Ở chế độ <code>Select (V)</code> có thể kéo di chuyển khối bằng chuột trái, <strong>chuột phải</strong> để vẽ nhanh theo Brush, <strong>Shift + chuột phải</strong> để xoá, <strong>Double-Click</strong> để xoay khối, <strong>Alt + Click</strong> để hút màu.</li>
+        <li><strong>Mechanics mới:</strong> Hỗ trợ đủ <code>Stone</code> (khối đá kéo được, màu = 0), <code>ChainLock</code> (khối xích cần đủ chìa cùng <code>KeyId</code>), và <code>Curtain</code> (rèm phủ vùng mở sau <code>RequireScore</code> cặp nổ).</li>
+        <li><strong>Overlays:</strong> Hỗ trợ đầy đủ <code>MegaCrate 2×2</code>, <code>Curtain</code>, <code>Elevator</code> (chỉnh lưới 2D theo từng <code>Order</code>), <code>OneWay</code>, <code>Gate</code>, <code>SpawnPipe</code> (ống nhả khách), <code>GlassPipe</code> / <code>Pipe</code> (ống nhả khối, lộ màu / ẩn màu, hàng đợi thanh 1..4 ô), <code>Connections</code> (chọn đúng 2 khối bằng <kbd>Shift+Click</kbd> hoặc tool <kbd>C</kbd>).</li>
+        <li><strong>Multi-Wave:</strong> Dùng thanh <code>Waves (W1, W2, +)</code> ở góc phải PathBar để thêm / nhân bản / xoá Wave.</li>
+      </ul>
+    </div>
+
+    <h2>3. Hàng xe buýt & Cân khách theo màu</h2>
+    <div class="card">
+      <ul>
+        <li>Thanh <strong>Hàng xe</strong> ở dưới bàn hiển thị thứ tự <code>DataBusQueue</code> (cỡ chuẩn <code>2 / 3 / 4 / 5 / 6</code> ghế). Bấm vào từng xe để chỉnh cỡ, màu chính, màu phụ (<code>IDColorSecondary</code>) hoặc <code>PreSeatedCount</code>.</li>
+        <li>Tab <strong>Cân màu</strong> bên phải tính live số khách theo từng màu (Board + lớp trong TwoLayer + SpawnPipe + Pipe + Elevator) so với ghế trống của xe. Bấm vào dòng màu để highlight khối màu đó trên bàn.</li>
+        <li>Bấm <strong>Auto-fill</strong> để tool tự sinh hàng xe cân bằng 100% theo từng màu cho Wave hiện tại.</li>
+      </ul>
+    </div>
+
+    <h2>4. Playtest trực tiếp & Hướng dẫn giải Level (Solver)</h2>
+    <div class="card">
+      <ul>
+        <li><strong>Playtest:</strong> Kéo thả trực tiếp các khối trên bàn; khối cùng màu chạm nhau sẽ tự nổ, thả khách vào 2 bến xe & hàng chờ 5 ô. Có nút <strong>Gợi ý (Hint)</strong> tô sáng cặp cần đi và <strong>Đi bước gợi ý</strong>.</li>
+        <li><strong>Giải & Hướng dẫn:</strong> Chạy Multi-Solution Solver để tìm nhiều cách giải, phát hiện <strong>Choke-points</strong> (bước bắt buộc), ước lượng độ khó Monte Carlo (<code>Easy / Normal / Hard / SuperHard / Unsolvable</code>), bật <strong>Hiện số bước trên khối</strong> và phát lại từng bước (Step-by-Step Replay).</li>
+        <li><strong>Batch:</strong> Quét validate + solver hàng loạt theo dải level (vd <code>1-27, 205-230</code>) và xuất báo cáo CSV.</li>
+      </ul>
+    </div>
+
+    <h2>5. Phím tắt thông dụng</h2>
+    <table>
+      <tr><th>Phím</th><th>Chức năng</th></tr>
+      <tr><td><kbd>V</kbd> / <kbd>B</kbd> / <kbd>E</kbd> / <kbd>I</kbd> / <kbd>C</kbd></td><td>Select / Paint / Erase / Eyedropper / Connect</td></tr>
+      <tr><td><kbd>R</kbd></td><td>Xoay hướng Brush hoặc khối đang chọn 90° CW</td></tr>
+      <tr><td><kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd></td><td>Undo / Redo (60 bước)</td></tr>
+      <tr><td><kbd>Ctrl+S</kbd></td><td>Lưu <code>Level_{id}.json</code></td></tr>
+      <tr><td><kbd>[</kbd> / <kbd>]</kbd></td><td>Chuyển Level trước / sau</td></tr>
+      <tr><td><kbd>F1</kbd> / <kbd>?</kbd></td><td>Mở bảng phím tắt</td></tr>
+    </table>
+  </div>
+</body>
+</html>

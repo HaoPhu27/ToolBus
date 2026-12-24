@@ -1,0 +1,63 @@
+/* BusPop Level Studio — iOS 18 Floating Glass Pro (Dark Mode)
+ *   - Deep velvet architectural backdrop (#08090D) with floating 16px squircle panels
+ *   - Top-lit hairline borders & tactile raised controls so every button reads unmistakably
+ *   - Apple iOS System Blue (#0A84FF) primary accent + semantic emerald/amber/crimson pills
+ */
+
+:root {
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Inter', 'Segoe UI', sans-serif;
+  --font-mono: 'SF Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Floating Glass Dark Surface Ramp */
+  --bg-app: #08090d;
+  --bg-canvas: #08090d;
+  --bg-surface: #151720;
+  --bg-frosted: rgba(21, 24, 33, 0.96);
+  --bg-raised: #222633;
+  --bg-inset: #101219;
+  --bg-hover: #2d3244;
+  --bg-active: rgba(10, 132, 255, 0.22);
+
+  /* Crisp Visible Hairlines & Top-Lit Borders */
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --border-default: rgba(255, 255, 255, 0.17);
+  --border-strong: rgba(255, 255, 255, 0.30);
+  --border-top-highlight: rgba(255, 255, 255, 0.22);
+
+  /* Label Hierarchy */
+  --text-primary: #ffffff;
+  --text-secondary: #c4c9d6;
+  --text-muted: #7f8699;
+
+  /* Primary & Semantic Accents */
+  --accent: #0a84ff;
+  --accent-hover: #2b97ff;
+  --accent-muted: rgba(10, 132, 255, 0.2);
+
+  --sem-ok: #30d158;
+  --sem-ok-bg: rgba(48, 209, 88, 0.16);
+  --sem-warn: #ff9f0a;
+  --sem-warn-bg: rgba(255, 159, 10, 0.16);
+  --sem-error: #ff453a;
+  --sem-error-bg: rgba(255, 69, 58, 0.16);
+  --sem-purple: #bf5af2;
+  --sem-purple-bg: rgba(191, 90, 242, 0.18);
+
+  /* Lightweight Crisp Shadows (zero GPU blur lag) */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-panel: 0 8px 24px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --shadow-pill: 0 4px 14px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --shadow-modal: 0 20px 48px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+
+  /* Apple Squircle Radius Scale */
+  --radius-panel: 16px;
+  --radius-control: 10px;
+  --radius-sm: 8px;
+  --radius-keycap: 5px;
+
+  /* Studio Proportions */
+  --topbar-h: 58px;
+  --pathbar-h: 46px;
+  --palette-w: 368px;
+  --inspector-w: clamp(348px, 24vw, 404px);
+}
