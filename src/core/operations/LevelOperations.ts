@@ -174,6 +174,61 @@ export function updatePipeQueue(
   return next;
 }
 
+const BAR_TYPES = [BlockType.Block1x1, BlockType.Block1x2, BlockType.Block1x3, BlockType.Block1x4];
+
+/** A queued bar lies along the pipe it is in. */
+function pipeItemFor(wave: DataWave, pipeId: number, colorId: number, type: BlockType): bigint {
+  const direction = wave.DataObjectPipes.find((p) => p.ID === pipeId)?.Direction;
+  const vertical = direction === DataDirection.Up || direction === DataDirection.Down;
+  return getDataItem(colorId, type, vertical ? DataDirection.Up : DataDirection.Right);
+}
+
+/** Changes, appends (index = queue length) or, with `change` null, removes one block queued in a pipe. */
+export function editPipeItem(
+  level: DataLevel,
+  waveIndex: number,
+  pipeId: number,
+  index: number,
+  change: { colorId?: number; cells?: number } | null,
+): DataLevel {
+  const w = level.DataWaves[waveIndex];
+  const queue = w?.DataObjectPipes.find((p) => p.ID === pipeId)?.ListObjects.map((o) => o.Id);
+  if (!queue) return level;
+  if (!change) queue.splice(index, 1);
+  else {
+    const old = queue[index] === undefined ? null : convertDataItem(queue[index]);
+    const type = change.cells ? BAR_TYPES[change.cells - 1] : (old?.blockType ?? BlockType.Block1x1);
+    queue[index] = pipeItemFor(w, pipeId, change.colorId ?? old?.idColor ?? 1, type);
+  }
+  return updatePipeQueue(level, waveIndex, 'pipe', pipeId, queue);
+}
+
+/** Moves a queued block to the gap `to.index`, in the same pipe or another one. */
+export function movePipeItem(
+  level: DataLevel,
+  waveIndex: number,
+  from: { pipeId: number; index: number },
+  to: { pipeId: number; index: number },
+): DataLevel {
+  const w = level.DataWaves[waveIndex];
+  const queueOf = (id: number) => w?.DataObjectPipes.find((p) => p.ID === id)?.ListObjects.map((o) => o.Id);
+  const source = queueOf(from.pipeId);
+  if (!source || source[from.index] === undefined) return level;
+  const [value] = source.splice(from.index, 1);
+  if (from.pipeId === to.pipeId) {
+    const index = to.index > from.index ? to.index - 1 : to.index;
+    if (index === from.index) return level;
+    source.splice(index, 0, value);
+    return updatePipeQueue(level, waveIndex, 'pipe', from.pipeId, source);
+  }
+  const target = queueOf(to.pipeId);
+  if (!target) return level;
+  const item = convertDataItem(value);
+  target.splice(to.index, 0, pipeItemFor(w, to.pipeId, item.idColor, item.blockType));
+  const next = updatePipeQueue(level, waveIndex, 'pipe', from.pipeId, source);
+  return updatePipeQueue(next, waveIndex, 'pipe', to.pipeId, target);
+}
+
 function eraseCellInPlace(wave: DataWave, x: number, y: number): void {
   const owner = findCellOwner(wave, x, y);
   if (!owner) return;
@@ -366,6 +421,43 @@ export function moveObjects(
   }
   syncPipesFromGrid(w);
   return { level: next, dx: mx, dy: my };
+}
+
+/** Splits a wave for drawing a drag: `lifted` holds only the picked-up objects, `rest` everything else. */
+export function splitObjects(
+  wave: DataWave,
+  cells: readonly CellCoord[],
+  region?: { kind: 'elevator' | 'curtain'; id: number },
+): { rest: DataWave; lifted: DataWave } {
+  const rest = cloneWave(wave);
+  const lifted = cloneWave(wave);
+  for (const row of lifted.DataMapTanks) row.Values = row.Values.map(() => EMPTY);
+  Object.assign(lifted, {
+    DataObjectOneWays: [],
+    DataObjectGates: [],
+    DataObjectMegaCrates: [],
+    DataObjectElevators: [],
+    DataObjectCurtains: [],
+  });
+  for (const { x, y } of cells) {
+    const owner = findCellOwner(wave, x, y);
+    if (owner?.kind === 'megacrate') {
+      lifted.DataObjectMegaCrates.push(owner.megaCrate);
+      rest.DataObjectMegaCrates = rest.DataObjectMegaCrates.filter((c) => c.ID !== owner.megaCrate.ID);
+    } else if (owner) {
+      const [ox, oy] = owner.kind === 'block' ? [owner.originX, owner.originY] : [x, y];
+      lifted.DataMapTanks[oy].Values[ox] = wave.DataMapTanks[oy].Values[ox];
+      rest.DataMapTanks[oy].Values[ox] = EMPTY;
+    }
+  }
+  if (region?.kind === 'elevator') {
+    lifted.DataObjectElevators = wave.DataObjectElevators.filter((e) => e.ID === region.id);
+    rest.DataObjectElevators = rest.DataObjectElevators.filter((e) => e.ID !== region.id);
+  } else if (region) {
+    lifted.DataObjectCurtains = wave.DataObjectCurtains.filter((c) => c.ID === region.id);
+    rest.DataObjectCurtains = rest.DataObjectCurtains.filter((c) => c.ID !== region.id);
+  }
+  return { rest, lifted };
 }
 
 /** Moves an elevator or curtain area, stopping at the board edge; what stands on the cells stays. */

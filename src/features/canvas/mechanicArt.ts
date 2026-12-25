@@ -763,6 +763,7 @@ export function drawBlockPipe(
   direction: DataDirection,
   glass: boolean,
   queue: ReadonlyArray<{ colorId: number; cells: number }>,
+  showQueue = true,
 ): void {
   const cx = px + HALF;
   const cy = py + HALF;
@@ -811,7 +812,7 @@ export function drawBlockPipe(
     ? [[17, 9], [-15, -17], [0, -20], [15, -17]][quarterTurns(direction)]
     : [[0, 5], [-4, 0], [0, -5], [4, 0]][quarterTurns(direction)];
   drawCount(ctx, queue.length, cx + dx, cy + dy, glass ? 20 : 26);
-  if (queue.length > 0) drawQueueDots(ctx, queue.map((q) => q.colorId), cx, py + S - 6);
+  if (showQueue && queue.length > 0) drawQueueDots(ctx, queue.map((q) => q.colorId), cx, py + S - 6);
 }
 
 /** Passenger seen from the front, standing on `bottom`. */

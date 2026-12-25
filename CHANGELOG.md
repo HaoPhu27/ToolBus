@@ -4,8 +4,12 @@ Tất cả thay đổi đáng chú ý của **BusPop Level Studio** được ghi
 
 ## [Unreleased] — 2026-12-24
 
+### Bóng mờ khi kéo, ngách màu sau ống
+- Nhấc khối / vật: chỗ cũ mờ đi, một bản bóng mờ đi theo con trỏ, ô sẽ thả có viền xanh nét đứt (đỏ nếu không đặt được). Kéo ra ngoài bàn không bị rơi, `Esc` để huỷ.
+- `GlassPipe` / `Pipe` có ngách hàng đợi ngay sau lưng ống, khối ra trước nằm sát ống. Kéo để đổi thứ tự hoặc chuyển sang ống khác, thả màu từ bảng màu vào khối (hoặc dấu +), bấm vào khối để đổi màu, số ô hoặc xoá.
+
 ### Kéo tự do, công cụ Wall, hàng xe bên trái
-- **Select:** kéo khối, ống, đá, ổ khoá, thùng lớn tới bất kỳ đâu; trúng vật khác thì đổi chỗ (vật bị chiếm chỗ sang ô vừa trống, không vừa thì sang chỗ trống gần nhất). Kết quả hiện ngay khi đang kéo. Kéo ô trống của thang máy / rèm để dời cả vùng.
+- **Select:** kéo khối, ống, đá, ổ khoá, thùng lớn tới bất kỳ đâu; trúng vật khác thì đổi chỗ (vật bị chiếm chỗ sang ô vừa trống, không vừa thì sang chỗ trống gần nhất). Kéo ô trống của thang máy / rèm để dời cả vùng.
 - **Wall (`W`):** công cụ riêng. Bấm hoặc rê để đặt, bấm lại hoặc chuột phải để bỏ, kéo để đổi chỗ. Các công cụ khác không dời hay xoá wall.
 - **Khu giữa chia đôi:** hàng xe bên trái, xếp từ phải sang trái rồi xuống dòng; bàn chơi bên phải. Màn hình hẹp thì xếp trên dưới.
 - Nút thêm / xoá hàng cột gọn lại, nằm sát từng cạnh bàn.

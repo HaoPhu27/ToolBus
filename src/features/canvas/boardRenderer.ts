@@ -71,6 +71,12 @@ export const boardCanvasSize = (columns: number, rows: number) => ({
 export interface BoardRenderOptions {
   wave: DataWave;
   station: Station;
+  /** Draw only the objects, without ground, station and rulers (for a lifted copy). */
+  objectsOnly?: boolean;
+  /** Pipe queues are shown beside the pipes, so skip the dots on them. */
+  hidePipeQueues?: boolean;
+  /** Where the dragged objects would land. */
+  dropCells?: { cells: CellCoord[]; valid: boolean } | null;
   showIds: boolean;
   showCoords: boolean;
   showOverlays: boolean;
@@ -388,11 +394,10 @@ function lockSpot(geoms: BlockCellGeom[], cx: number, cy: number, avoidMiddle: b
     .reduce((a, b) => (Math.hypot(b.cx - cx, b.cy - cy) > Math.hypot(a.cx - cx, a.cy - cy) ? b : a));
 }
 
-export function renderBoard(ctx: CanvasRenderingContext2D, opts: BoardRenderOptions): void {
+/** Lawn, sand floor, rulers and the station: everything that lies under the objects. */
+function drawGround(ctx: CanvasRenderingContext2D, opts: BoardRenderOptions): void {
   const { wave } = opts;
   const { columns, rows } = getWaveDimensions(wave);
-  if (columns <= 0 || rows <= 0) return;
-
   const boardW = columns * CELL_SIZE;
   const boardH = rows * CELL_SIZE;
 
@@ -455,6 +460,14 @@ export function renderBoard(ctx: CanvasRenderingContext2D, opts: BoardRenderOpti
     ctx.fillText(String(y), BOARD_PAD - 20, py + CELL_SIZE / 2);
   }
   ctx.restore();
+}
+
+export function renderBoard(ctx: CanvasRenderingContext2D, opts: BoardRenderOptions): void {
+  const { wave } = opts;
+  const { columns, rows } = getWaveDimensions(wave);
+  if (columns <= 0 || rows <= 0) return;
+
+  if (!opts.objectsOnly) drawGround(ctx, opts);
 
   // 3. Floor objects under blocks: Elevators, OneWays, Gate pads
   const occupied = new Set<string>();
@@ -525,7 +538,7 @@ export function renderBoard(ctx: CanvasRenderingContext2D, opts: BoardRenderOpti
       }
       if (m === MechanicObject.GlassPipe || m === MechanicObject.Pipe) {
         const { id, direction } = convertDataPipe(v);
-        drawBlockPipe(ctx, px, py, direction, m === MechanicObject.GlassPipe, queueItems(pipes.get(id)));
+        drawBlockPipe(ctx, px, py, direction, m === MechanicObject.GlassPipe, queueItems(pipes.get(id)), !opts.hidePipeQueues);
         continue;
       }
 
@@ -623,6 +636,23 @@ export function renderBoard(ctx: CanvasRenderingContext2D, opts: BoardRenderOpti
     ctx.lineWidth = 2.5;
     roundRect(ctx, px + 1, py + 1, CELL_SIZE - 2, CELL_SIZE - 2, 7);
     ctx.stroke();
+    ctx.restore();
+  }
+
+  // Landing spot of a drag
+  if (opts.dropCells) {
+    const { cells, valid } = opts.dropCells;
+    ctx.save();
+    ctx.setLineDash([7, 4]);
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = valid ? '#0A84FF' : '#FF3B30';
+    ctx.fillStyle = valid ? 'rgba(10, 132, 255, 0.35)' : 'rgba(255, 59, 48, 0.4)';
+    for (const c of cells) {
+      const { px, py } = dataToScreen(c.x, c.y, rows);
+      roundRect(ctx, px + 2, py + 2, CELL_SIZE - 4, CELL_SIZE - 4, 11);
+      ctx.fill();
+      ctx.stroke();
+    }
     ctx.restore();
   }
 

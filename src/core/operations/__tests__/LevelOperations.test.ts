@@ -14,6 +14,8 @@ import {
   findCellOwner,
   moveObjects,
   moveRegion,
+  editPipeItem,
+  movePipeItem,
   updateBlocks,
   deleteBlocks,
   blockIdsByColor,
@@ -74,6 +76,28 @@ describe('moveObjects', () => {
     expect(eraseAt(lvl, 0, 2, 0)).toBe(lvl);
     const swapped = moveObjects(lvl, 0, [{ x: 2, y: 0 }], -2, 0, { walls: true })!.level;
     expect([colorAt(swapped, 0, 0), colorAt(swapped, 2, 0)]).toEqual(['Wall', 3]);
+  });
+});
+
+describe('pipe queues', () => {
+  it('edits, reorders and moves queued blocks between pipes, turning bars to fit', () => {
+    let lvl = placeCellMechanic(createEmptyLevel(1, 5, 5), 0, 0, 0, MechanicObject.GlassPipe, { direction: DataDirection.Right, defaultColor: 3 });
+    lvl = placeCellMechanic(lvl, 0, 2, 4, MechanicObject.Pipe, { direction: DataDirection.Down, defaultColor: 7 });
+    const queue = (id: number) =>
+      lvl.DataWaves[0].DataObjectPipes.find((p) => p.ID === id)!.ListObjects.map((o) => {
+        const it = convertDataItem(o.Id);
+        return `${it.idColor}:${it.width}x${it.height}`;
+      });
+    lvl = editPipeItem(lvl, 0, 1, 1, { colorId: 10 });
+    lvl = editPipeItem(lvl, 0, 1, 1, { cells: 3 });
+    expect(queue(1)).toEqual(['3:1x1', '10:3x1']);
+    lvl = movePipeItem(lvl, 0, { pipeId: 1, index: 0 }, { pipeId: 1, index: 2 });
+    expect(queue(1)).toEqual(['10:3x1', '3:1x1']);
+    expect(movePipeItem(lvl, 0, { pipeId: 1, index: 0 }, { pipeId: 1, index: 1 })).toBe(lvl);
+    lvl = movePipeItem(lvl, 0, { pipeId: 1, index: 0 }, { pipeId: 2, index: 0 });
+    expect([queue(1), queue(2)]).toEqual([['3:1x1'], ['10:1x3', '7:1x1']]);
+    lvl = editPipeItem(lvl, 0, 2, 0, null);
+    expect(queue(2)).toEqual(['7:1x1']);
   });
 });
 

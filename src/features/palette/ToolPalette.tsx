@@ -176,7 +176,7 @@ export const ToolPalette: React.FC = React.memo(() => {
           <span className="font-mono-num text-[11px] text-[#848996]">{activeHex}</span>
         </div>
 
-        <ColorPickerGrid value={brush.colorId} onChange={(colorId) => patchBrush({ colorId })} compact />
+        <ColorPickerGrid value={brush.colorId} onChange={(colorId) => patchBrush({ colorId })} compact draggable />
       </div>
 
       {/* 3. Block Shape (11 BlockTypes) + Direction */}

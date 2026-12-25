@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Minus, Plus, RotateCcw, Maximize2 } from 'lucide-react';
 import { getColorHex, getColorName } from '@/core/color/ColorManager';
 import { directionLabel, rotateDirectionCW } from '@/core/constants/blockShapes';
-import { getWaveDimensions, MechanicObject } from '@/core/level/DataLevel';
+import { DataWave, getWaveDimensions, MechanicObject } from '@/core/level/DataLevel';
 import { convertDataBlockInfo, convertDataBus, isBlockType } from '@/core/level/DataLevelConvert';
 import { GAME_COMPAT } from '@/core/constants/mechanics';
 import {
@@ -20,19 +20,32 @@ import {
   rotatePipeAt,
   setOneWayAt,
   setGateAt,
+  splitObjects,
 } from '@/core/operations/LevelOperations';
 import { brushFromBlock, brushToBlock, useEditorStore } from '@/store/useEditorStore';
 import {
   BOARD_PAD,
   boardCanvasSize,
   CELL_SIZE,
+  dataToScreen,
   getGhostBlockCells,
   renderBoard,
   screenToData,
 } from './boardRenderer';
 import { BalanceStrip } from './BalanceStrip';
+import { drawGrass, drawGrassTuft } from './mechanicArt';
+import { PipeLanes } from './PipeLanes';
+import { laneOverflow, layoutPipeLanes } from './laneLayout';
 import { SelectionBar } from './SelectionBar';
 import { busFromData, dockRects, Station } from './station';
+
+interface Drag {
+  x: number;
+  y: number;
+  cells: Array<{ x: number; y: number }>;
+  walls: boolean;
+  region?: { kind: 'elevator' | 'curtain'; id: number };
+}
 
 /** Sent by the F shortcut. */
 export const FIT_BOARD_EVENT = 'buspop:fit-board';
@@ -69,13 +82,11 @@ export const BoardCanvas: React.FC = React.memo(() => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const [hoverCell, setHoverCell] = useState<{ x: number; y: number } | null>(null);
-  /** Objects being dragged: `grab` = cell under the pointer when it went down, `cells` = one cell of each object. */
-  const [dragging, setDragging] = useState<{
-    grab: { x: number; y: number };
-    cells: Array<{ x: number; y: number }>;
-    walls: boolean;
-    region?: { kind: 'elevator' | 'curtain'; id: number };
-  } | null>(null);
+  /** Objects being dragged: `cells` = one cell of each; `x`, `y` = where the pointer went down. */
+  const [dragging, setDragging] = useState<Drag | null>(null);
+  /** Whole cells the drag has moved so far. */
+  const [dragShift, setDragShift] = useState({ dx: 0, dy: 0 });
+  const liftedRef = useRef<HTMLCanvasElement>(null);
   const [elevDragStart, setElevDragStart] = useState<{ x: number; y: number } | null>(null);
   const [isPainting, setIsPainting] = useState<'paint' | 'erase' | 'wall' | 'unwall' | null>(null);
   const [panStart, setPanStart] = useState<{ x: number; y: number; panX: number; panY: number } | null>(null);
@@ -98,15 +109,26 @@ export const BoardCanvas: React.FC = React.memo(() => {
     };
   }, [wave, simRules, selectedTarget]);
 
+  /** Room the pipe niches need around the canvas, read when fitting. */
+  const overflowRef = useRef({ left: 0, right: 0, top: 0 });
+  /** Camera set by the last fit; while it is still in use, the board refits by itself. */
+  const fittedRef = useRef<typeof camera | null>(null);
+
   const fitToBoard = useCallback(() => {
     const el = containerRef.current;
     if (!el || canvasLogicalW <= 0 || canvasLogicalH <= 0) return;
     // The +/- buttons beside the board scale with it; the balance strip on top does not
     const strip = 48;
-    const zoomW = (el.clientWidth - 16) / (canvasLogicalW + 116);
-    const zoomH = (el.clientHeight - strip - 40) / canvasLogicalH;
+    const { left, right, top } = overflowRef.current;
+    const zoomW = (el.clientWidth - 16) / (canvasLogicalW + 116 + left + right);
+    const zoomH = (el.clientHeight - strip - 40) / (canvasLogicalH + top);
     const zoom = Math.max(0.42, Math.min(1.5, zoomW, zoomH));
-    setCamera({ zoom: Math.floor(zoom * 100) / 100, panX: 0, panY: (strip + 40) / 2 - 4 });
+    fittedRef.current = {
+      zoom: Math.floor(zoom * 100) / 100,
+      panX: ((left - right) / 2) * zoom,
+      panY: (strip + 40) / 2 - 4 + (top / 2) * zoom,
+    };
+    setCamera(fittedRef.current);
   }, [canvasLogicalW, canvasLogicalH, rows, setCamera]);
 
   useEffect(() => {
@@ -156,20 +178,111 @@ export const BoardCanvas: React.FC = React.memo(() => {
     [canvasLogicalW, canvasLogicalH, columns, rows],
   );
 
-  // What the board becomes if the dragged objects are dropped at `to`
-  const dropAt = useCallback(
-    (drag: NonNullable<typeof dragging>, to: { x: number; y: number }) => {
-      const [dx, dy] = [to.x - drag.grab.x, to.y - drag.grab.y];
-      return drag.region
-        ? moveRegion(level, activeWaveIndex, drag.region.kind, drag.region.id, dx, dy)
-        : moveObjects(level, activeWaveIndex, drag.cells, dx, dy, { walls: drag.walls });
-    },
-    [level, activeWaveIndex],
+  const dropBy = (drag: Drag, { dx, dy }: { dx: number; dy: number }) =>
+    drag.region
+      ? moveRegion(level, activeWaveIndex, drag.region.kind, drag.region.id, dx, dy)
+      : moveObjects(level, activeWaveIndex, drag.cells, dx, dy, { walls: drag.walls });
+
+  /** The picked-up objects on their own, drawn once per drag. */
+  const lift = useMemo(() => {
+    if (!dragging || !wave) return null;
+    const { rest, lifted } = splitObjects(wave, dragging.cells, dragging.region);
+    const canvas = document.createElement('canvas');
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(canvasLogicalW * dpr);
+    canvas.height = Math.round(canvasLogicalH * dpr);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.scale(dpr, dpr);
+    if (dragging.walls) {
+      for (const c of dragging.cells) {
+        const { px, py } = dataToScreen(c.x, c.y, rows);
+        drawGrass(ctx, px, py, CELL_SIZE, CELL_SIZE, 10);
+        drawGrassTuft(ctx, px, py, c.x, c.y);
+      }
+    } else {
+      renderBoard(ctx, { wave: lifted, station, objectsOnly: true, hidePipeQueues: true, showIds, showCoords: false, showOverlays: true, showKeyLinks: false });
+    }
+    return { rest, canvas };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dragging]);
+
+  const dropCells = useMemo(() => {
+    if (!dragging || !wave || (dragShift.dx === 0 && dragShift.dy === 0)) return null;
+    const result = dropBy(dragging, dragShift);
+    const { dx, dy } = result ?? dragShift;
+    const covered = dragging.region
+      ? regionCells(wave, dragging.region)
+      : dragging.cells.flatMap((c) => {
+          const owner = findCellOwner(wave, c.x, c.y);
+          if (owner?.kind === 'block') return owner.cells;
+          if (owner?.kind === 'megacrate') return areaCells(owner.megaCrate);
+          return [c];
+        });
+    return { cells: covered.map((c) => ({ x: c.x + dx, y: c.y + dy })), valid: result !== null };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dragging, dragShift, level]);
+
+  // A drag follows the pointer on the whole window, so leaving the board does not drop the object
+  useEffect(() => {
+    if (!dragging) return;
+    let shift = { dx: 0, dy: 0 };
+    const travel = (e: MouseEvent) => {
+      const scale = (canvasRef.current?.getBoundingClientRect().width ?? canvasLogicalW) / canvasLogicalW;
+      return { x: (e.clientX - dragging.x) / scale, y: (e.clientY - dragging.y) / scale };
+    };
+    const onMove = (e: MouseEvent) => {
+      const t = travel(e);
+      if (liftedRef.current) liftedRef.current.style.transform = `translate(${t.x}px, ${t.y}px)`;
+      const next = { dx: Math.round(t.x / CELL_SIZE), dy: -Math.round(t.y / CELL_SIZE) };
+      if (next.dx !== shift.dx || next.dy !== shift.dy) {
+        shift = next;
+        setDragShift(next);
+      }
+    };
+    const stop = () => {
+      setDragging(null);
+      setDragShift({ dx: 0, dy: 0 });
+    };
+    const onUp = (e: MouseEvent) => {
+      onMove(e);
+      finishDrag(dragging, shift);
+      stop();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') stop();
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('keydown', onKey);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dragging]);
+
+  // The moving copy
+  useEffect(() => {
+    const target = liftedRef.current;
+    if (!target || !lift) return;
+    target.width = lift.canvas.width;
+    target.height = lift.canvas.height;
+    target.getContext('2d')?.drawImage(lift.canvas, 0, 0);
+  }, [lift]);
+
+  const lanes = useMemo(
+    () => (showOverlays && wave ? layoutPipeLanes(lift?.rest ?? wave) : []),
+    [showOverlays, wave, lift],
   );
-  const dragResult = useMemo(
-    () => (dragging && hoverCell ? dropAt(dragging, hoverCell) : null),
-    [dragging, hoverCell, dropAt],
-  );
+  const overflow = laneOverflow(lanes, canvasLogicalW);
+  if (!dragging) overflowRef.current = overflow;
+  useEffect(() => {
+    const [cur, fitted] = [useEditorStore.getState().camera, fittedRef.current];
+    const untouched = fitted && cur.zoom === fitted.zoom && cur.panX === fitted.panX && cur.panY === fitted.panY;
+    if (!dragging && untouched) fitToBoard();
+  }, [dragging, overflow.left, overflow.right, overflow.top, fitToBoard]);
 
   const isCellFreeForPlacement = useCallback(
     (x: number, y: number): boolean => {
@@ -226,21 +339,7 @@ export const BoardCanvas: React.FC = React.memo(() => {
 
   const ghostCells = useMemo(() => {
     if (!hoverCell || !wave) return null;
-    if (dragging) {
-      const shift = dragResult ?? { dx: hoverCell.x - dragging.grab.x, dy: hoverCell.y - dragging.grab.y };
-      const cells = dragging.cells.flatMap((c) => {
-        const owner = findCellOwner(wave, c.x, c.y);
-        const own =
-          owner?.kind === 'block'
-            ? owner.cells
-            : owner?.kind === 'megacrate'
-              ? [0, 1, 2, 3].map((i) => ({ x: owner.megaCrate.Position.X + (i % 2), y: owner.megaCrate.Position.Y + (i >> 1) }))
-              : [c];
-        return own.map((o) => ({ x: o.x + shift.dx, y: o.y + shift.dy }));
-      });
-      // The result itself is on screen, so only a move that cannot be made needs a mark
-      return dragResult ? null : { cells, colorHex: '#FF453A', valid: false };
-    }
+    if (dragging) return null;
     if (toolMode === 'wall') {
       const owner = findCellOwner(wave, hoverCell.x, hoverCell.y);
       const isWall = owner?.kind === 'cell' && owner.mechanic === MechanicObject.Wall;
@@ -294,7 +393,7 @@ export const BoardCanvas: React.FC = React.memo(() => {
       };
     }
     return null;
-  }, [hoverCell, wave, dragging, dragResult, toolMode, elevDragStart, brush, isCellFreeForPlacement]);
+  }, [hoverCell, wave, dragging, toolMode, elevDragStart, brush, isCellFreeForPlacement]);
 
   // Draw canvas
   useEffect(() => {
@@ -311,7 +410,9 @@ export const BoardCanvas: React.FC = React.memo(() => {
     ctx.clearRect(0, 0, canvasLogicalW, canvasLogicalH);
 
     renderBoard(ctx, {
-      wave: dragResult?.level.DataWaves[activeWaveIndex] ?? wave,
+      wave: lift?.rest ?? wave,
+      hidePipeQueues: showOverlays,
+      dropCells,
       station,
       showIds,
       showCoords,
@@ -325,12 +426,17 @@ export const BoardCanvas: React.FC = React.memo(() => {
       hoverCell: dragging ? null : hoverCell,
       ghostCells,
     });
+    if (lift) {
+      // What was picked up stays faintly visible where it came from
+      ctx.globalAlpha = 0.3;
+      ctx.drawImage(lift.canvas, 0, 0, canvasLogicalW, canvasLogicalH);
+    }
     ctx.restore();
   }, [
     wave,
     dragging,
-    dragResult,
-    activeWaveIndex,
+    lift,
+    dropCells,
     station,
     canvasLogicalW,
     canvasLogicalH,
@@ -349,6 +455,24 @@ export const BoardCanvas: React.FC = React.memo(() => {
     const owner = findCellOwner(from.DataWaves[activeWaveIndex], cell.x, cell.y);
     const isWall = owner?.kind === 'cell' && owner.mechanic === MechanicObject.Wall;
     return isWall ? eraseAt(from, activeWaveIndex, cell.x, cell.y, { walls: true }) : from;
+  };
+
+  const finishDrag = (drag: Drag, shift: { dx: number; dy: number }) => {
+    if (shift.dx === 0 && shift.dy === 0) {
+      // A plain click: the Wall tool takes the wall away, Select keeps just this block selected
+      if (drag.walls) commitLevel(eraseWall(level, drag.cells[0]));
+      else if (drag.cells.length > 1) clearSelectedBlockIds();
+      return;
+    }
+    const moved = dropBy(drag, shift);
+    if (!moved) {
+      pushToast('warning', drag.walls ? 'Không đủ chỗ để đổi' : 'Không đặt được lên wall. Muốn sửa wall, chọn công cụ Wall (W)');
+    } else if (moved.level !== level) {
+      commitLevel(moved.level);
+      if (selectedTarget?.kind === 'cell') {
+        setSelectedTarget({ kind: 'cell', x: selectedTarget.x + moved.dx, y: selectedTarget.y + moved.dy });
+      }
+    }
   };
 
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -382,7 +506,7 @@ export const BoardCanvas: React.FC = React.memo(() => {
         commitLevel(eraseWall(level, cell));
         setIsPainting('unwall');
       } else if (e.button === 0 && isWall) {
-        setDragging({ grab: cell, cells: [cell], walls: true });
+        setDragging({ x: e.clientX, y: e.clientY, cells: [cell], walls: true });
       } else if (e.button === 0) {
         if (!isCellFreeForPlacement(cell.x, cell.y)) {
           pushToast('warning', 'Ô đang có vật khác, hãy dời vật đó trước khi đặt wall');
@@ -495,7 +619,7 @@ export const BoardCanvas: React.FC = React.memo(() => {
     const owner = findCellOwner(wave, cell.x, cell.y);
     if (owner?.kind === 'megacrate') {
       setSelectedTarget({ kind: 'megacrate', id: owner.megaCrate.ID });
-      setDragging({ grab: cell, cells: [cell], walls: false });
+      setDragging({ x: e.clientX, y: e.clientY, cells: [cell], walls: false });
       return;
     }
     if (owner?.kind === 'block') {
@@ -515,13 +639,13 @@ export const BoardCanvas: React.FC = React.memo(() => {
             }),
           )
         : [cell];
-      setDragging({ grab: cell, cells, walls: false });
+      setDragging({ x: e.clientX, y: e.clientY, cells, walls: false });
       return;
     }
     if (owner?.kind === 'cell' && owner.mechanic !== MechanicObject.Empty && owner.mechanic !== MechanicObject.Wall) {
       clearSelectedBlockIds();
       setSelectedTarget({ kind: 'cell', x: cell.x, y: cell.y });
-      setDragging({ grab: cell, cells: [cell], walls: false });
+      setDragging({ x: e.clientX, y: e.clientY, cells: [cell], walls: false });
       return;
     }
 
@@ -535,7 +659,7 @@ export const BoardCanvas: React.FC = React.memo(() => {
     );
     if (elev && owner?.kind === 'cell' && owner.mechanic === MechanicObject.Empty) {
       setSelectedTarget({ kind: 'elevator', id: elev.ID });
-      setDragging({ grab: cell, cells: [], walls: false, region: { kind: 'elevator', id: elev.ID } });
+      setDragging({ x: e.clientX, y: e.clientY, cells: [], walls: false, region: { kind: 'elevator', id: elev.ID } });
       return;
     }
     const curtain = wave.DataObjectCurtains.find(
@@ -547,7 +671,7 @@ export const BoardCanvas: React.FC = React.memo(() => {
     );
     if (curtain && owner?.kind === 'cell' && owner.mechanic === MechanicObject.Empty) {
       setInspectorTab('overlays');
-      setDragging({ grab: cell, cells: [], walls: false, region: { kind: 'curtain', id: curtain.ID } });
+      setDragging({ x: e.clientX, y: e.clientY, cells: [], walls: false, region: { kind: 'curtain', id: curtain.ID } });
     }
 
     clearSelectedBlockIds();
@@ -589,26 +713,6 @@ export const BoardCanvas: React.FC = React.memo(() => {
     setIsPainting(null);
 
     const cell = getCellFromEvent(e);
-
-    if (dragging && cell) {
-      const { grab, cells, walls } = dragging;
-      if (cell.x === grab.x && cell.y === grab.y) {
-        // A plain click: the Wall tool takes the wall away, Select keeps just this block selected
-        if (walls) commitLevel(eraseWall(level, cell));
-        else if (cells.length > 1) clearSelectedBlockIds();
-      } else {
-        const moved = dropAt(dragging, cell);
-        if (!moved) {
-          pushToast('warning', walls ? 'Không đủ chỗ để đổi' : 'Không đặt được lên wall. Muốn sửa wall, chọn công cụ Wall (W)');
-        } else if (moved.level !== level) {
-          commitLevel(moved.level);
-          if (selectedTarget?.kind === 'cell') {
-            setSelectedTarget({ kind: 'cell', x: selectedTarget.x + moved.dx, y: selectedTarget.y + moved.dy });
-          }
-        }
-      }
-    }
-    setDragging(null);
 
     if (elevDragStart && cell) {
       const minX = Math.min(elevDragStart.x, cell.x);
@@ -751,10 +855,10 @@ export const BoardCanvas: React.FC = React.memo(() => {
       >
         <div className="station-band" style={{ top: stationTop }} />
         {/* Resize buttons at each edge of the grid */}
-        <EdgeControl name="Hàng trên" edge="top" onResize={handleResize} horizontal style={{ bottom: '100%', left: '50%', transform: 'translateX(-50%)' }} />
-        <EdgeControl name="Hàng dưới" edge="bottom" onResize={handleResize} style={{ right: '100%', top: stationTop - 6 }} />
-        <EdgeControl name="Cột trái" edge="left" onResize={handleResize} style={{ right: '100%', top: gridMiddle, transform: 'translateY(-50%)' }} />
-        <EdgeControl name="Cột phải" edge="right" onResize={handleResize} style={{ left: '100%', top: gridMiddle, transform: 'translateY(-50%)' }} />
+        <EdgeControl name="Hàng trên" edge="top" onResize={handleResize} horizontal style={{ bottom: canvasLogicalH + overflow.top, left: '50%', transform: 'translateX(-50%)' }} />
+        <EdgeControl name="Hàng dưới" edge="bottom" onResize={handleResize} style={{ right: canvasLogicalW + (overflow.left ? overflow.left + 4 : 0), top: stationTop - 6 }} />
+        <EdgeControl name="Cột trái" edge="left" onResize={handleResize} style={{ right: canvasLogicalW + (overflow.left ? overflow.left + 4 : 0), top: gridMiddle, transform: 'translateY(-50%)' }} />
+        <EdgeControl name="Cột phải" edge="right" onResize={handleResize} style={{ left: canvasLogicalW + (overflow.right ? overflow.right + 4 : 0), top: gridMiddle, transform: 'translateY(-50%)' }} />
 
         <canvas
           ref={canvasRef}
@@ -767,16 +871,38 @@ export const BoardCanvas: React.FC = React.memo(() => {
             setHoverCell(null);
             setIsPainting(null);
             setPanStart(null);
-            setDragging(null);
             setElevDragStart(null);
           }}
           onDoubleClick={handleDoubleClick}
           onContextMenu={(e) => e.preventDefault()}
         />
+        <PipeLanes lanes={lanes} />
+        {dragging && (
+          <canvas
+            ref={liftedRef}
+            className="pointer-events-none absolute top-0 left-0 z-20 opacity-75"
+            style={{ width: canvasLogicalW, height: canvasLogicalH, filter: 'drop-shadow(0 9px 7px rgba(0,0,0,0.45))' }}
+          />
+        )}
       </div>
     </div>
   );
 });
+
+type Area = { Position: { X: number; Y: number }; Arena: { X: number; Y: number } };
+
+function areaCells({ Position, Arena }: Area): Array<{ x: number; y: number }> {
+  return Array.from({ length: Arena.X * Arena.Y }, (_, i) => ({
+    x: Position.X + (i % Arena.X),
+    y: Position.Y + Math.floor(i / Arena.X),
+  }));
+}
+
+function regionCells(wave: DataWave, region: { kind: 'elevator' | 'curtain'; id: number }) {
+  const list: Array<Area & { ID: number }> = region.kind === 'elevator' ? wave.DataObjectElevators : wave.DataObjectCurtains;
+  const area = list.find((r) => r.ID === region.id);
+  return area ? areaCells(area) : [];
+}
 
 type Edge = 'top' | 'bottom' | 'left' | 'right';
 
