@@ -22,6 +22,7 @@ import {
   CELL_SIZE,
   cellGeoms,
   drawAxisArrow,
+  drawBank,
   drawBlockBody,
   drawBlockHalo,
   drawBlockPipe,
@@ -40,6 +41,7 @@ import {
   drawGateFrame,
   drawGatePad,
   drawGrass,
+  drawGrassLip,
   drawGrassTuft,
   drawIceShell,
   drawKey,
@@ -387,12 +389,7 @@ export function renderBoard(ctx: CanvasRenderingContext2D, opts: BoardRenderOpti
   const boardH = rows * CELL_SIZE;
 
   // 1. Grass around and under the board
-  ctx.save();
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
-  ctx.shadowBlur = 22;
-  ctx.shadowOffsetY = 8;
   drawGrass(ctx, BOARD_PAD - 10, BOARD_PAD - 10, boardW + 20, boardH + 20, 16);
-  ctx.restore();
 
   // Bottom queue/dock indicator bar below row 0
   ctx.save();
@@ -401,9 +398,9 @@ export function renderBoard(ctx: CanvasRenderingContext2D, opts: BoardRenderOpti
   ctx.font = '700 11px -apple-system, Inter, system-ui, sans-serif';
   const pillW = Math.max(boardW, ctx.measureText(dockText).width + 20);
   roundRect(ctx, BOARD_PAD + (boardW - pillW) / 2, barY, pillW, 20, 10);
-  ctx.fillStyle = 'rgba(10, 132, 255, 0.24)';
+  ctx.fillStyle = '#59618A';
   ctx.fill();
-  ctx.fillStyle = '#A9D5FF';
+  ctx.fillStyle = '#FFFFFF';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(dockText, BOARD_PAD + boardW / 2, barY + 10.5);
@@ -413,15 +410,26 @@ export function renderBoard(ctx: CanvasRenderingContext2D, opts: BoardRenderOpti
   const isWall = (x: number, y: number) =>
     x < 0 || y < 0 || x >= columns || y >= rows ||
     getMechanicObject(wave.DataMapTanks[y].Values[x]) === MechanicObject.Wall;
+  const floorRadii = (x: number, y: number) => {
+    const [up, down, left, right] = [isWall(x, y + 1), isWall(x, y - 1), isWall(x - 1, y), isWall(x + 1, y)];
+    return [up && left, up && right, down && right, down && left].map((rounded) => (rounded ? 14 : 0));
+  };
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < columns; x++) {
+      if (isWall(x, y)) continue;
+      const { px, py } = dataToScreen(x, y, rows);
+      drawGrassLip(ctx, px, py, floorRadii(x, y));
+    }
+  }
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < columns; x++) {
       const { px, py } = dataToScreen(x, y, rows);
       if (isWall(x, y)) {
         drawGrassTuft(ctx, px, py, x, y);
       } else {
-        const [up, down, left, right] = [isWall(x, y + 1), isWall(x, y - 1), isWall(x - 1, y), isWall(x + 1, y)];
-        const r = 14;
-        drawFloor(ctx, px, py, (x + y) % 2 === 0, [up && left ? r : 0, up && right ? r : 0, down && right ? r : 0, down && left ? r : 0]);
+        const radii = floorRadii(x, y);
+        drawFloor(ctx, px, py, (x + y) % 2 === 0, radii);
+        if (isWall(x, y + 1)) drawBank(ctx, px, py, radii[0], radii[1]);
       }
       if (opts.showCoords) {
         ctx.fillStyle = 'rgba(70, 45, 20, 0.6)';
@@ -435,8 +443,8 @@ export function renderBoard(ctx: CanvasRenderingContext2D, opts: BoardRenderOpti
 
   // Axis labels along left (Y) and top (X)
   ctx.save();
-  ctx.fillStyle = '#8D95A8';
-  ctx.font = '600 11px monospace';
+  ctx.fillStyle = '#3F6B14';
+  ctx.font = '700 12px monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (let x = 0; x < columns; x++) {

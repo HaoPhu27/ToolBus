@@ -215,7 +215,7 @@ export const PlaytestModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <div className="flex flex-col items-center rounded-xl border border-white/10 bg-[#0B0D12] p-3 lg:col-span-8">
-          <div className="flex max-h-[420px] w-full items-center justify-center overflow-auto">
+          <div className="board-stage flex max-h-[420px] w-full items-center justify-center overflow-auto rounded-xl">
             <canvas
               ref={canvasRef}
               className="max-h-[410px] w-auto cursor-grab object-contain active:cursor-grabbing"

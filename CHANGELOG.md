@@ -4,6 +4,9 @@ Tất cả thay đổi đáng chú ý của **BusPop Level Studio** được ghi
 
 ## [Unreleased] — 2026-12-24
 
+### Bỏ nền đen quanh bàn chơi
+- Vùng quanh bàn (cả trong Playtest và Solver) là bãi cỏ như trong game; cỏ cao hơn nền cát, có mép và bóng.
+
 ### Hình mechanic giống game, hàng xe to và kéo thả được
 - Vẽ lại toàn bộ mechanic theo prefab / material của game (`mechanicArt.ts`); bàn chơi, bảng chọn, Playtest và Solver dùng chung một bộ hình.
 - Giá trị game giấu đi vẫn hiện nhỏ cho người xếp level: màu thật của khối ẩn / khối trong thùng, hàng đợi trong ống, số tầng thang máy, `KeyId`.

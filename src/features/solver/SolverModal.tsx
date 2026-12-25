@@ -392,7 +392,7 @@ export const SolverModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             </div>
           )}
 
-          <div className="flex max-h-[400px] w-full items-center justify-center overflow-auto">
+          <div className="board-stage flex max-h-[400px] w-full items-center justify-center overflow-auto rounded-xl">
             <canvas ref={canvasRef} className="max-h-[390px] w-auto object-contain" />
           </div>
 

@@ -543,12 +543,8 @@ export const BoardCanvas: React.FC = React.memo(() => {
     <div
       ref={containerRef}
       onWheel={handleWheel}
-      className="glass-panel relative flex flex-1 flex-col items-center justify-center overflow-hidden select-none"
-      style={{
-        borderRadius: 'var(--radius-panel)',
-        background:
-          'radial-gradient(ellipse 75% 65% at 50% 48%, rgba(28, 36, 56, 0.42) 0%, rgba(12, 14, 20, 0.92) 100%)',
-      }}
+      className="board-stage relative flex flex-1 flex-col items-center justify-center overflow-hidden select-none"
+      style={{ borderRadius: 'var(--radius-panel)' }}
     >
       {/* Floating Live Per-Color Balance Strip (top-center, click any pill to highlight color on board) */}
       {balance.rows.length > 0 && (

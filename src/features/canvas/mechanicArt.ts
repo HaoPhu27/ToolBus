@@ -135,12 +135,12 @@ function drawQueueDots(ctx: Ctx, colors: number[], cx: number, cy: number): void
 
 // ───────────────────────── Board floor ─────────────────────────
 
+/** Same green as `.board-stage` in index.css, so the board sits in one continuous lawn. */
+const GRASS = '#A6D862';
+
 export function drawGrass(ctx: Ctx, x: number, y: number, w: number, h: number, r: number): void {
   roundRect(ctx, x, y, w, h, r);
-  const g = ctx.createLinearGradient(0, y, 0, y + h);
-  g.addColorStop(0, '#A9DA62');
-  g.addColorStop(1, '#94CC4E');
-  ctx.fillStyle = g;
+  ctx.fillStyle = GRASS;
   ctx.fill();
 }
 
@@ -160,10 +160,27 @@ export function drawGrassTuft(ctx: Ctx, px: number, py: number, x: number, y: nu
   ctx.stroke();
 }
 
+/** Edge of the lawn around one floor cell; draw it for every floor cell before the floor itself. */
+export function drawGrassLip(ctx: Ctx, px: number, py: number, radii: number[]): void {
+  roundRect(ctx, px - 5, py - 5, S + 10, S + 10, radii.map((r) => (r ? r + 4 : 0)));
+  ctx.fillStyle = '#84BD3F';
+  ctx.fill();
+}
+
 /** `radii` = [top-left, top-right, bottom-right, bottom-left]; round where two sides touch grass. */
 export function drawFloor(ctx: Ctx, px: number, py: number, dark: boolean, radii: number[]): void {
   roundRect(ctx, px, py, S + 0.5, S + 0.5, radii);
   ctx.fillStyle = dark ? '#F1CFA0' : '#F9DDB4';
+  ctx.fill();
+}
+
+/** The lawn stands higher than the sand: its earth side and shadow show on floor cells right below grass. */
+export function drawBank(ctx: Ctx, px: number, py: number, topLeft: number, topRight: number): void {
+  roundRect(ctx, px, py, S + 0.5, 14, [topLeft, topRight, 0, 0]);
+  ctx.fillStyle = 'rgba(133, 82, 63, 0.18)';
+  ctx.fill();
+  roundRect(ctx, px, py, S + 0.5, 8, [Math.min(topLeft, 8), Math.min(topRight, 8), 0, 0]);
+  ctx.fillStyle = '#5F9A2C';
   ctx.fill();
 }
 
