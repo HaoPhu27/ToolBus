@@ -1,18 +1,20 @@
 import { DataLevel } from '../level/DataLevel';
-import { solveLevel } from './Scanner';
-import { SolveOptions } from './types';
+import { planFrom, solveLevel } from './Scanner';
+import { SimState } from './Simulator';
+import { PlayPlan, SolveOptions, SolveReport } from './types';
 
-export interface SolveRequest {
-  id: number;
-  level: DataLevel;
-  options: SolveOptions;
-}
+export type SolverJob =
+  | { kind: 'solve'; level: DataLevel; options: SolveOptions }
+  | { kind: 'plan'; state: SimState; timeBudgetMs: number };
 
-self.onmessage = (e: MessageEvent<SolveRequest>) => {
-  const { id, level, options } = e.data;
+export type SolverReply = { id: number; result: SolveReport | PlayPlan } | { id: number; error: string };
+
+self.onmessage = (e: MessageEvent<{ id: number; job: SolverJob }>) => {
+  const { id, job } = e.data;
   try {
-    self.postMessage({ id, report: solveLevel(level, options) });
+    const result = job.kind === 'solve' ? solveLevel(job.level, job.options) : planFrom(job.state, job.timeBudgetMs);
+    self.postMessage({ id, result } satisfies SolverReply);
   } catch (err) {
-    self.postMessage({ id, error: (err as Error).message });
+    self.postMessage({ id, error: (err as Error).message } satisfies SolverReply);
   }
 };

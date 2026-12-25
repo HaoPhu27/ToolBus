@@ -1,21 +1,31 @@
 import { DataLevel } from '../level/DataLevel';
-import type { SolveRequest } from './solver.worker';
-import { SolveOptions, SolveReport } from './types';
+import type { SimState } from './Simulator';
+import type { SolverJob, SolverReply } from './solver.worker';
+import { PlayPlan, SolveOptions, SolveReport } from './types';
 
 export class SolveCancelled extends Error {}
 
-/** Runs solveLevel on a background thread so the editor stays responsive. Requests run one after another. */
+/** Runs the solver on a background thread so the editor stays responsive. Requests run one after another. */
 export class SolverClient {
   private worker: Worker | null = null;
   private nextId = 1;
-  private pending = new Map<number, { resolve: (r: SolveReport) => void; reject: (e: Error) => void }>();
+  private pending = new Map<number, { resolve: (r: never) => void; reject: (e: Error) => void }>();
 
   solve(level: DataLevel, options: SolveOptions): Promise<SolveReport> {
+    return this.run<SolveReport>({ kind: 'solve', level, options });
+  }
+
+  /** Looks for a way to win from a game in progress. */
+  plan(state: SimState, timeBudgetMs: number): Promise<PlayPlan> {
+    return this.run<PlayPlan>({ kind: 'plan', state, timeBudgetMs });
+  }
+
+  private run<T extends SolveReport | PlayPlan>(job: SolverJob): Promise<T> {
     const worker = (this.worker ??= this.start());
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      worker.postMessage({ id, level, options } satisfies SolveRequest);
+      worker.postMessage({ id, job });
     });
   }
 
@@ -26,12 +36,11 @@ export class SolverClient {
 
   private start(): Worker {
     const worker = new Worker(new URL('./solver.worker.ts', import.meta.url), { type: 'module' });
-    worker.onmessage = (e: MessageEvent<{ id: number; report?: SolveReport; error?: string }>) => {
-      const { id, report, error } = e.data;
-      const request = this.pending.get(id);
-      this.pending.delete(id);
-      if (report) request?.resolve(report);
-      else request?.reject(new Error(error ?? 'Solver lỗi'));
+    worker.onmessage = (e: MessageEvent<SolverReply>) => {
+      const request = this.pending.get(e.data.id);
+      this.pending.delete(e.data.id);
+      if ('result' in e.data) request?.resolve(e.data.result as never);
+      else request?.reject(new Error(e.data.error));
     };
     worker.onerror = (e) => this.stop(new Error(e.message || 'Không chạy được Solver'));
     return worker;

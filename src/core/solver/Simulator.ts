@@ -172,6 +172,37 @@ function getBlockCells(x: number, y: number, type: BlockType, direction: DataDir
   return shapeOf(type, direction).cells.map((c) => ({ x: x + c.x, y: y + c.y }));
 }
 
+/** A passenger released by a move, with the cell it steps out of. */
+export interface Rider {
+  colorId: number;
+  x: number;
+  y: number;
+}
+
+/** What happens during one move, in order; recorded only when a trace is passed to applyMove. */
+export type SimEvent =
+  /** The dragged block reached its cell; nothing has popped yet. */
+  | { kind: 'moved'; state: SimState }
+  /** One pair popped (the player's, then each chained one). `state` is the board after it. */
+  | { kind: 'pop'; ids: [number, number]; colorId: number; riders: Rider[]; state: SimState }
+  /** Blocks came out of a pipe or elevator after a plain move. */
+  | { kind: 'spawn'; state: SimState }
+  /** The last passengers of the SpawnPipes run out once the board is clear. */
+  | { kind: 'drain'; riders: Rider[] }
+  /** Where released passenger number `rider` of this move goes. */
+  | { kind: 'seat'; rider: number; dock: number; seat: number }
+  | { kind: 'wait'; rider: number }
+  | { kind: 'overflow'; rider: number }
+  | { kind: 'depart'; dock: number }
+  /** `bus` as it arrives; `pulled` = who gets on right away, from a queue slot or from the overflow. */
+  | { kind: 'arrive'; dock: number; bus: SimBus; pulled: Array<{ slot: number; rider: number; seat: number; colorId: number }> }
+  | { kind: 'wave'; state: SimState };
+
+type Trace = SimEvent[] | undefined;
+
+/** Released passengers still without a seat or slot; `rider` is their number within the move. */
+type Loose = Array<{ colorId: number; rider: number }>;
+
 function buildWaveBuses(w: DataWave): SimBus[] {
   const metas = new Map(w.DataObjectBusMetas.map((m) => [m.BusID, m]));
   const out: SimBus[] = [];
@@ -347,7 +378,7 @@ export function createSimState(level: DataLevel, rulesOverride?: Partial<SimRule
     status: 'playing',
   };
 
-  dispatchBuses(state);
+  dispatchBuses(state, [], undefined);
   settlePassengers(state, []);
   if (state.waves[0]) triggerSpawners(state.waves[0]);
   return state;
@@ -711,6 +742,46 @@ export function tryDragBlockTo(
   return { kind: 'moved', next };
 }
 
+/** Moves a held block the way the game does while dragging: straight toward the pointer, cell by cell, until blocked. */
+export interface BlockDrag {
+  /** Every block that moves along (the linked partner too). */
+  ids: number[];
+  /** Offset reached when steering from `from` toward `target` (fractions of cells allowed in `target`). */
+  steer: (from: { dx: number; dy: number }, target: { dx: number; dy: number }) => { dx: number; dy: number };
+  canStep: (at: { dx: number; dy: number }, stepX: number, stepY: number) => boolean;
+}
+
+/** Null when the block cannot be dragged (frozen, chained, covered…). */
+export function beginBlockDrag(state: SimState, blockId: number): BlockDrag | null {
+  const w = state.waves[state.waveIndex];
+  const block = w?.blocks.find((b) => b.id === blockId);
+  if (!w || !block || state.status !== 'playing') return null;
+  const group = getConnectedGroup(w, block);
+  if (!group.every((g) => isBlockMovable(w, g))) return null;
+  const occ = buildOccupancy(w);
+  const canStep: BlockDrag['canStep'] = (at, stepX, stepY) =>
+    canStepGroup(w, group, occ, at.dx, at.dy, DIRS.findIndex((d) => d.dx === stepX && d.dy === stepY));
+  return {
+    ids: group.map((g) => g.id),
+    canStep,
+    steer: (from, target) => {
+      const at = { ...from };
+      for (let k = 0; k < w.columns + w.rows; k++) {
+        const [ex, ey] = [Math.round(target.dx) - at.dx, Math.round(target.dy) - at.dy];
+        if (ex === 0 && ey === 0) break;
+        const horizontalFirst = Math.abs(target.dx - at.dx) >= Math.abs(target.dy - at.dy);
+        const steps = [[Math.sign(ex), 0], [0, Math.sign(ey)]];
+        if (!horizontalFirst) steps.reverse();
+        const step = steps.find(([sx, sy]) => (sx !== 0 || sy !== 0) && canStep(at, sx, sy));
+        if (!step) break;
+        at.dx += step[0];
+        at.dy += step[1];
+      }
+      return at;
+    },
+  };
+}
+
 /** Exact match to Bus.cs FreeSeatFor(color): returns first untaken seat index matching color, or -1. */
 function findFreeSeatIndex(bus: SimBus, colorId: number): number {
   if (bus.seated >= bus.capacity) return -1;
@@ -728,63 +799,81 @@ function findFreeSeatIndex(bus: SimBus, colorId: number): number {
 }
 
 /** Seats one passenger on the docked bus with the lowest sequence number (QueueController.Assign). */
-function seatOnDockedBus(state: SimState, colorId: number): boolean {
-  let best: SimBus | null = null;
-  let bestSeat = -1;
-  for (const bus of state.docks) {
-    if (!bus || (best && best.seq < bus.seq)) continue;
-    const seat = findFreeSeatIndex(bus, colorId);
-    if (seat < 0) continue;
-    best = bus;
-    bestSeat = seat;
-  }
-  if (!best) return false;
-  best.seatTaken[bestSeat] = true;
-  best.seated += 1;
-  return true;
-}
-
-/** An arriving bus only pulls passengers standing in queue slots, never the overflowing ones (PullQueue). */
-function pullQueue(state: SimState, bus: SimBus): void {
-  state.waitingQueue = state.waitingQueue.filter((colorId) => {
-    const seat = findFreeSeatIndex(bus, colorId);
-    if (seat < 0) return true;
-    bus.seatTaken[seat] = true;
-    bus.seated += 1;
-    return false;
+function seatOnDockedBus(state: SimState, colorId: number): { dock: number; seat: number } | null {
+  let dock = -1;
+  let seat = -1;
+  state.docks.forEach((bus, i) => {
+    if (!bus || (dock >= 0 && state.docks[dock]!.seq < bus.seq)) return;
+    const free = findFreeSeatIndex(bus, colorId);
+    if (free < 0) return;
+    dock = i;
+    seat = free;
   });
+  if (dock < 0) return null;
+  takeSeat(state.docks[dock]!, seat);
+  return { dock, seat };
 }
 
-function dispatchBuses(state: SimState): void {
+function takeSeat(bus: SimBus, seat: number): void {
+  bus.seatTaken[seat] = true;
+  bus.seated += 1;
+}
+
+/** An arriving bus takes matching passengers from the queue slots first, then overflowing ones (QueueController.PullQueue). */
+function pullQueue(state: SimState, bus: SimBus, overflow: Loose): Array<{ slot: number; rider: number; seat: number; colorId: number }> {
+  const pulled: Array<{ slot: number; rider: number; seat: number; colorId: number }> = [];
+  const board = (colorId: number, slot: number, rider: number): boolean => {
+    const seat = findFreeSeatIndex(bus, colorId);
+    if (seat < 0) return false;
+    takeSeat(bus, seat);
+    pulled.push({ slot, rider, seat, colorId });
+    return true;
+  };
+  state.waitingQueue = state.waitingQueue.filter((colorId, slot) => !board(colorId, slot, -1));
+  const left = overflow.filter((p) => !board(p.colorId, -1, p.rider));
+  overflow.splice(0, overflow.length, ...left);
+  return pulled;
+}
+
+function dispatchBuses(state: SimState, overflow: Loose, trace: Trace): void {
   for (let i = 0; i < state.docks.length; i++) {
     if (state.docks[i] || state.busQueue.length === 0) continue;
     const bus = state.busQueue.shift()!;
     state.docks[i] = bus;
-    pullQueue(state, bus);
+    const arriving = trace && cloneBus(bus);
+    const pulled = pullQueue(state, bus, overflow);
+    if (arriving) trace.push({ kind: 'arrive', dock: i, bus: arriving, pulled });
   }
 }
 
 /**
  * Sends the passengers of one move to docked buses -> free queue slots -> overflow, then lets full buses leave
- * one by one. Overflowing passengers get another chance only while a queue slot is free
- * (LoseChecker.UpdateOverflow); anyone still overflowing once everything is at rest loses the level.
+ * one by one. Overflowing passengers get another chance when a bus of their color arrives or while a queue slot is
+ * free (LoseChecker.UpdateOverflow); anyone still overflowing once everything is at rest loses the level.
  *
  * Approximation: every passenger of the move is assigned before the first full bus leaves (a bus needs boarding time
  * plus a 0.78s celebration), so this never reports a win that relies on lucky timing.
  */
-function settlePassengers(state: SimState, passengers: readonly number[]): void {
-  let overflow: number[] = [];
-  const assignAll = (list: readonly number[]) => {
-    overflow = [];
-    for (const colorId of list) {
-      if (seatOnDockedBus(state, colorId)) continue;
-      if (state.waitingQueue.length < state.openQueueSlots) state.waitingQueue.push(colorId);
-      else overflow.push(colorId);
+function settlePassengers(state: SimState, riders: readonly Rider[], trace?: Trace, firstRider = 0): void {
+  const overflow: Loose = [];
+  const assignAll = (list: Loose, again: boolean) => {
+    overflow.length = 0;
+    for (const p of list) {
+      const place = seatOnDockedBus(state, p.colorId);
+      if (place) {
+        trace?.push({ kind: 'seat', rider: p.rider, ...place });
+      } else if (state.waitingQueue.length < state.openQueueSlots) {
+        state.waitingQueue.push(p.colorId);
+        trace?.push({ kind: 'wait', rider: p.rider });
+      } else {
+        overflow.push(p);
+        if (!again) trace?.push({ kind: 'overflow', rider: p.rider });
+      }
     }
     state.peakQueue = Math.max(state.peakQueue, state.waitingQueue.length + overflow.length);
   };
 
-  assignAll(passengers);
+  assignAll(riders.map(({ colorId }, i) => ({ colorId, rider: firstRider + i })), false);
   for (;;) {
     let full = -1;
     state.docks.forEach((bus, i) => {
@@ -792,17 +881,73 @@ function settlePassengers(state: SimState, passengers: readonly number[]): void 
     });
     if (full < 0) break;
     state.docks[full] = null;
-    dispatchBuses(state);
-    if (overflow.length > 0 && state.waitingQueue.length < state.openQueueSlots) assignAll(overflow);
+    trace?.push({ kind: 'depart', dock: full });
+    dispatchBuses(state, overflow, trace);
+    if (overflow.length > 0 && state.waitingQueue.length < state.openQueueSlots) assignAll([...overflow], true);
   }
 
   if (overflow.length > 0) {
-    state.waitingQueue.push(...overflow);
+    state.waitingQueue.push(...overflow.map((p) => p.colorId));
     if (state.status === 'playing') {
       state.status = 'lost';
       state.loseReason = 'QueueOverflow';
     }
   }
+}
+
+/**
+ * Proof that the buses can never take everybody, however well the board is played: even with every remaining passenger
+ * at hand, the buses at the docks do not fill up, so the ones behind them never come. Null when there is no such proof.
+ */
+export function findStuckBuses(state: SimState): { waiting: Map<number, number>; docks: SimBus[] } | null {
+  if (!state.rules.mergeWaveBuses) return null;
+  const left = new Map<number, number>();
+  const add = (colorId: number, count: number) => colorId > 0 && left.set(colorId, (left.get(colorId) ?? 0) + count);
+  for (const c of state.waitingQueue) add(c, 1);
+  for (const w of state.waves.slice(state.waveIndex)) {
+    for (const b of w.blocks) {
+      if (b.isStone) continue;
+      const cells = shapeOf(b.blockType, b.direction).cells.length;
+      add(b.colorId, cells);
+      add(b.innerColor, cells);
+    }
+    for (const p of w.spawnPipes) for (const c of p.queue) add(c, 1);
+    for (const d of w.pipes) for (const q of d.queue) add(q.colorId, shapeOf(q.blockType, q.direction).cells.length);
+    for (const e of w.elevators) {
+      for (const o of e.ListObjects) {
+        const info = convertDataBlockInfo(o.Id);
+        if (!info || info.HasUnknownShape || getCoreType(info) === MechanicObject.Stone) continue;
+        const cells = shapeOf(info.BlockType, info.Direction).cells.length;
+        add(info.IDColor, cells);
+        add(info.InnerColor, cells);
+      }
+    }
+  }
+
+  const docks = state.docks.map((d) => d && cloneBus(d));
+  const coming = state.busQueue.map(cloneBus);
+  for (let moved = true; moved; ) {
+    moved = false;
+    for (let i = 0; i < docks.length; i++) {
+      const bus = (docks[i] ??= coming.shift() ?? null);
+      if (!bus) continue;
+      for (const [colorId, count] of left) {
+        let rest = count;
+        for (let seat = findFreeSeatIndex(bus, colorId); rest > 0 && seat >= 0; seat = findFreeSeatIndex(bus, colorId)) {
+          takeSeat(bus, seat);
+          rest--;
+        }
+        if (rest !== count) moved = true;
+        left.set(colorId, rest);
+      }
+      if (bus.seated >= bus.capacity) {
+        docks[i] = null;
+        moved = true;
+      }
+    }
+  }
+  for (const [colorId, count] of left) if (count === 0) left.delete(colorId);
+  return left.size > 0 ? { waiting: left, docks: docks.filter((d) => d !== null) } : null;
 }
 
 function triggerSpawners(w: SimWaveState): void {
@@ -1012,8 +1157,9 @@ function popPairInPlace(
   blockAId: number,
   blockBId: number,
   tickBombs: boolean,
-  passengers: number[],
+  passengers: Rider[],
   recheck: number[],
+  trace: Trace,
 ): boolean {
   const w = next.waves[next.waveIndex];
   const blockA = w.blocks.find((b) => b.id === blockAId);
@@ -1025,7 +1171,8 @@ function popPairInPlace(
     ...getBlockCells(blockB.x, blockB.y, blockB.blockType, blockB.direction),
   ];
   const colorId = blockA.colorId;
-  for (let i = 0; i < poppedCells.length; i++) passengers.push(colorId);
+  const firstRider = passengers.length;
+  for (const c of poppedCells) passengers.push({ colorId, x: c.x, y: c.y });
 
   // Bombs already counting before this pop; the ones it uncovers start with the next pop
   const countingBombs = tickBombs ? w.blocks.filter((b) => b.bomb > 0 && b.ice <= 0 && !isBlockUnderCurtain(w, b)) : [];
@@ -1052,7 +1199,7 @@ function popPairInPlace(
 
   // SpawnPipes matching popped color spawn 1 passenger each
   for (const p of w.spawnPipes) {
-    if (p.queue.length > 0 && p.queue[0] === colorId) passengers.push(p.queue.shift()!);
+    if (p.queue.length > 0 && p.queue[0] === colorId) passengers.push({ colorId: p.queue.shift()!, x: p.x, y: p.y });
   }
 
   const adjKeys = new Set<string>();
@@ -1118,17 +1265,24 @@ function popPairInPlace(
       next.loseReason = 'Bomb';
     }
   }
+  trace?.push({
+    kind: 'pop',
+    ids: [blockAId, blockBId],
+    colorId,
+    riders: passengers.slice(firstRider),
+    state: cloneSimState(next),
+  });
   return true;
 }
 
 /** Player pop followed by the whole chain of automatic pops (MatchController.RecheckPops), then boarding. */
-function executePlayerPop(next: SimState, blockAId: number, blockBId: number, partnerId: number): void {
+function executePlayerPop(next: SimState, blockAId: number, blockBId: number, partnerId: number, trace: Trace): number {
   const w = next.waves[next.waveIndex];
-  const passengers: number[] = [];
+  const passengers: Rider[] = [];
   const recheck: number[] = [];
   // DragController.DragPop(): the surviving linked partner of the dragged block is checked first
   if (partnerId >= 0) recheck.push(partnerId);
-  popPairInPlace(next, blockAId, blockBId, true, passengers, recheck);
+  popPairInPlace(next, blockAId, blockBId, true, passengers, recheck, trace);
 
   for (let i = 0; i < recheck.length && next.status === 'playing'; i++) {
     const rb = w.blocks.find((b) => b.id === recheck[i]);
@@ -1136,13 +1290,15 @@ function executePlayerPop(next: SimState, blockAId: number, blockBId: number, pa
     const mate = w.blocks.find(
       (o) => o.id !== rb.id && o.colorId === rb.colorId && isBlockPoppable(w, o) && blocksTouch(rb, o),
     );
-    if (mate) popPairInPlace(next, rb.id, mate.id, false, passengers, recheck);
+    if (mate) popPairInPlace(next, rb.id, mate.id, false, passengers, recheck, trace);
   }
 
-  settlePassengers(next, passengers);
+  settlePassengers(next, passengers, trace);
+  return passengers.length;
 }
 
-export function applyMove(state: SimState, move: SimMove): SimState {
+/** Plays one move: exactly one drag, then everything it sets off. Pass `trace` to record the steps in between. */
+export function applyMove(state: SimState, move: SimMove, trace?: SimEvent[]): SimState {
   const next = cloneSimState(state);
   const w = next.waves[next.waveIndex];
   if (!w) return next;
@@ -1164,7 +1320,10 @@ export function applyMove(state: SimState, move: SimMove): SimState {
       movedBlock.x = move.targetX;
       movedBlock.y = move.targetY;
     }
+    trace?.push({ kind: 'moved', state: cloneSimState(next) });
+    const known = w.blocks.length;
     triggerSpawners(w);
+    if (w.blocks.length > known) trace?.push({ kind: 'spawn', state: cloneSimState(next) });
     next.steps += 1;
     return next;
   }
@@ -1188,8 +1347,9 @@ export function applyMove(state: SimState, move: SimMove): SimState {
     movedBlock.y = move.targetY;
   }
 
+  trace?.push({ kind: 'moved', state: cloneSimState(next) });
   const partner = movedBlock.connGroup >= 0 ? getConnectedGroup(w, movedBlock).find((g) => g.id !== movedBlock.id) : undefined;
-  executePlayerPop(next, move.blockAId, move.blockBId, partner?.id ?? -1);
+  const released = executePlayerPop(next, move.blockAId, move.blockBId, partner?.id ?? -1, trace);
   next.steps += 1;
 
   if (next.status === 'lost') return next;
@@ -1202,8 +1362,9 @@ export function applyMove(state: SimState, move: SimMove): SimState {
 
   if (waveCleared) {
     // Exact match to PassengerController.SpawnAllFromPipes(): drain remaining pipe passengers on wave clear!
-    const drained = w.spawnPipes.flatMap((p) => p.queue.splice(0));
-    settlePassengers(next, drained);
+    const drained = w.spawnPipes.flatMap((p) => p.queue.splice(0).map((colorId) => ({ colorId, x: p.x, y: p.y })));
+    if (drained.length > 0) trace?.push({ kind: 'drain', riders: drained });
+    settlePassengers(next, drained, trace, released);
     if ((next.status as SimState['status']) === 'lost') return next;
 
     const isLast = next.waveIndex + 1 >= next.waves.length;
@@ -1222,10 +1383,11 @@ export function applyMove(state: SimState, move: SimMove): SimState {
         // BusStopController.LoadWave(): docks are cleared and the sequence restarts with this wave's buses
         next.docks.fill(null);
         next.busQueue = next.waves[next.waveIndex].waveBuses.map(cloneBus);
-        dispatchBuses(next);
+        dispatchBuses(next, [], undefined);
         settlePassengers(next, []);
       }
       triggerSpawners(next.waves[next.waveIndex]);
+      trace?.push({ kind: 'wave', state: cloneSimState(next) });
     } else {
       next.status = 'won';
       return next;

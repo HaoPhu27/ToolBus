@@ -4,7 +4,7 @@ import { createDefaultBlockInfo, createEmptyLevel, DataBlockInfo, DataLevel, Mec
 import { getDataBlockInfo, getDataBrickWall, getDataPipe, getDataItem, WALL } from '@/core/level/DataLevelConvert';
 import { addBus, placeBlock } from '@/core/operations/LevelOperations';
 import { validateLevel } from '@/core/validator/LevelValidator';
-import { solveLevel } from '../Scanner';
+import { planFrom, solveLevel } from '../Scanner';
 import { applyMove, createSimState, findPopMoves, SimState } from '../Simulator';
 
 const RED = 10;
@@ -124,6 +124,24 @@ describe('Simulator follows the game rules', () => {
     expect(ok.waitingQueue).toEqual([GREEN, GREEN, GREEN, GREEN]);
   });
 
+  it('lets an arriving bus take overflowing passengers although every queue slot is taken by other colors', () => {
+    let lvl = createEmptyLevel(1, 6, 4);
+    // Green fills all 5 slots; the red pair only keeps the board from running empty
+    for (const x of [0, 5]) lvl = put(lvl, x, 3, { IDColor: RED });
+    lvl = put(lvl, 0, 0, { IDColor: GREEN, BlockType: BlockType.Block1x2 });
+    lvl = put(lvl, 1, 0, { IDColor: GREEN, BlockType: BlockType.Block1x3 });
+    lvl = put(lvl, 3, 0, { IDColor: BLUE });
+    lvl = put(lvl, 4, 0, { IDColor: BLUE, BlockType: BlockType.Block1x2 });
+    lvl = addBus(addBus(addBus(addBus(lvl, 0, BLUE, 2), 0, RED, 2), 0, BLUE, 2), 0, GREEN, 5);
+    const full = pop(createSimState(lvl), GREEN);
+    expect(full.waitingQueue).toEqual([GREEN, GREEN, GREEN, GREEN, GREEN]);
+    // Two blue ones leave with the first bus; the third overflows, and the next blue bus picks it up
+    const next = pop(full, BLUE);
+    expect(next.status).toBe('playing');
+    expect(next.docks[0]).toMatchObject({ colorId: BLUE, seated: 1 });
+    expect(next.waitingQueue).toHaveLength(5);
+  });
+
   it('sends away a bus that arrives already full', () => {
     let lvl = addBus(addBus(addBus(createEmptyLevel(1, 3, 3), 0, BLUE, 2), 0, RED, 2), 0, GREEN, 2);
     lvl = put(lvl, 0, 0, { IDColor: RED });
@@ -138,6 +156,20 @@ describe('Solver verdicts', () => {
     for (const [x, y, c] of [[0, 0, BLUE], [3, 3, BLUE], [0, 3, RED], [3, 0, RED]]) lvl = put(lvl, x, y, { IDColor: c });
     return addBus(addBus(lvl, 0, BLUE, 2), 0, RED, 2);
   };
+
+  it('accepts spare seats but not missing ones', () => {
+    expect(solveLevel(addBus(twoColors(), 0, RED, 2), { rollouts: 0 }).solvable).toBe(true);
+    const short = solveLevel(addBus(put(twoColors(), 1, 1, { IDColor: GREEN }), 0, BLUE, 2), { rollouts: 0 });
+    expect([short.solvable, short.deadReason]).toEqual([false, 'PassengerBusMismatch']);
+  });
+
+  it('proves a level dead when buses that never fill block the docks', () => {
+    let lvl = addBus(addBus(twoColors(), 0, GREEN, 2), 0, GREEN, 2);
+    expect(solveLevel(lvl, { rollouts: 0 }).solvable).toBe(true); // they come last, so nobody needs the docks any more
+    lvl.DataWaves[0].DataBusQueue.reverse();
+    expect(solveLevel(lvl, { rollouts: 0 }).deadReason).toBe('BusesNeverFill');
+    expect(planFrom(createSimState(lvl), 1000).outcome).toBe('dead');
+  });
 
   it('does not call a level dead when the search limits were hit', () => {
     const report = solveLevel(twoColors(), { maxStates: 1 });

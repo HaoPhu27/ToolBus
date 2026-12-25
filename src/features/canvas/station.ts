@@ -2,7 +2,7 @@
 import { getBusColorHex, getColorHex, getShadowColorHex } from '@/core/color/ColorManager';
 import { DataObjectBusMeta } from '@/core/level/DataLevel';
 import { convertDataBus } from '@/core/level/DataLevelConvert';
-import { SimState } from '@/core/solver/Simulator';
+import { SimBus, SimState } from '@/core/solver/Simulator';
 import { drawPassenger, roundRect } from './mechanicArt';
 
 type Ctx = CanvasRenderingContext2D;
@@ -22,7 +22,11 @@ export interface Station {
   waiting: readonly number[];
   slots: number;
   openSlots: number;
+  /** Passengers left without a slot: this is what loses the level. */
+  overflow?: readonly number[];
   selectedDock?: number;
+  /** Buses driving in or out: distance from their dock, per dock. */
+  busOffsets?: readonly number[];
 }
 
 const ROAD_TOP = 88;
@@ -44,20 +48,21 @@ export function busFromData(value: bigint, meta: DataObjectBusMeta | undefined):
   };
 }
 
+export function busFromSim(bus: SimBus): StationBus {
+  return {
+    colorId: bus.colorId,
+    secondaryId: bus.secondaryColorId,
+    capacity: bus.capacity,
+    seatColors: bus.seatColorIds,
+    seatTaken: [...bus.seatTaken],
+  };
+}
+
 export function stationFromSim(state: SimState): Station {
   return {
-    docks: state.docks.map((bus) =>
-      bus && {
-        colorId: bus.colorId,
-        secondaryId: bus.secondaryColorId,
-        capacity: bus.capacity,
-        seatColors: bus.seatColorIds,
-        seatTaken: Array.from({ length: bus.capacity }, (_, i) =>
-          bus.seatColorIds.length === bus.capacity ? bus.seatTaken[i] : i < bus.seated,
-        ),
-      },
-    ),
-    waiting: state.waitingQueue,
+    docks: state.docks.map((bus) => bus && busFromSim(bus)),
+    waiting: state.waitingQueue.slice(0, state.openQueueSlots),
+    overflow: state.waitingQueue.slice(state.openQueueSlots),
     slots: state.rules.queueCapacity,
     openSlots: state.openQueueSlots,
   };
@@ -98,8 +103,34 @@ export function dockRects(width: number, top: number, count: number): Array<{ x:
   }));
 }
 
+const slotPitch = (width: number, slots: number) => Math.min(54, (width - 16) / slots);
+
+/** Where a passenger stands in waiting slot `i`. */
+export function slotPoint(width: number, top: number, slots: number, i: number): { x: number; y: number } {
+  return { x: width / 2 + (i - slots / 2 + 0.5) * slotPitch(width, slots), y: top + 52 };
+}
+
+export function overflowPoint(width: number, top: number, i: number): { x: number; y: number } {
+  return { x: width / 2 + ((i % 8) - 3.5) * 27, y: top + 20 };
+}
+
+/** Size and place of a bus inside its dock. */
+function busPlace(r: { x: number; y: number; w: number; h: number }, capacity: number) {
+  const w = busWidth(capacity);
+  const scale = Math.min(1.04, (r.w - 12) / w);
+  return { x: r.x + (r.w - w * scale) / 2, y: r.y + r.h - 6 - BUS_H * scale, scale };
+}
+
+const seatStep = (capacity: number) => (busWidth(capacity) - 43) / capacity;
+
+export function seatPoint(width: number, top: number, docks: number, dock: number, capacity: number, seat: number): { x: number; y: number } {
+  const place = busPlace(dockRects(width, top, docks)[dock], capacity);
+  const step = seatStep(capacity);
+  return { x: place.x + (11.5 + seat * step + step / 2 + 1) * place.scale, y: place.y + 39 * place.scale };
+}
+
 export function drawStation(ctx: Ctx, station: Station, width: number, top: number): void {
-  const pitch = Math.min(54, (width - 16) / station.slots);
+  const pitch = slotPitch(width, station.slots);
   const size = pitch - 8;
   for (let i = 0; i < station.slots; i++) {
     const x = width / 2 + (i - station.slots / 2) * pitch + 4;
@@ -115,6 +146,11 @@ export function drawStation(ctx: Ctx, station: Station, width: number, top: numb
     else if (station.waiting[i]) drawPassenger(ctx, x + size / 2, y + 30, station.waiting[i], 1.15);
   }
 
+  station.overflow?.forEach((colorId, i) => {
+    const p = overflowPoint(width, top, i);
+    drawPassenger(ctx, p.x, p.y, colorId, 1.05);
+  });
+
   dockRects(width, top, station.docks.length).forEach((r, i) => {
     const selected = station.selectedDock === i;
     ctx.save();
@@ -126,11 +162,12 @@ export function drawStation(ctx: Ctx, station: Station, width: number, top: numb
     ctx.restore();
     const bus = station.docks[i];
     if (!bus) return;
-    const w = busWidth(bus.capacity);
-    const scale = Math.min(1.04, (r.w - 12) / w);
+    const place = busPlace(r, bus.capacity);
     ctx.save();
-    ctx.translate(r.x + (r.w - w * scale) / 2, r.y + r.h - 6 - BUS_H * scale);
-    ctx.scale(scale, scale);
+    // A bus on the move keeps to the lower lane, past the ones standing at the docks
+    const drive = station.busOffsets?.[i] ?? 0;
+    ctx.translate(place.x + drive, place.y + Math.min(13, Math.abs(drive) / 5));
+    ctx.scale(place.scale, place.scale);
     drawBus(ctx, bus);
     ctx.restore();
   });
@@ -194,7 +231,7 @@ export function drawBus(ctx: Ctx, bus: StationBus): void {
   roundRect(ctx, 7, 8, cabin - 8, 36, [8, 14, 8, 8]);
   ctx.fillStyle = getShadowColorHex(bus.colorId);
   ctx.fill();
-  const step = (cabin - 18) / bus.capacity;
+  const step = seatStep(bus.capacity);
   for (let i = 0; i < bus.capacity; i++) {
     const x = 11.5 + i * step;
     const wanted = bus.seatColors[i] ?? 0;

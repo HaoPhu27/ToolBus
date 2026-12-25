@@ -68,6 +68,13 @@ export const boardCanvasSize = (columns: number, rows: number) => ({
   height: BOARD_PAD + rows * CELL_SIZE + STATION_H,
 });
 
+export interface BlockPose {
+  dx: number;
+  dy: number;
+  scale: number;
+  alpha: number;
+}
+
 export interface BoardRenderOptions {
   wave: DataWave;
   station: Station;
@@ -75,6 +82,8 @@ export interface BoardRenderOptions {
   objectsOnly?: boolean;
   /** Pipe queues are shown beside the pipes, so skip the dots on them. */
   hidePipeQueues?: boolean;
+  /** Blocks drawn away from their cell or resized (offsets in cells, y up); they come out on top. */
+  poses?: ReadonlyMap<number, BlockPose>;
   /** Where the dragged objects would land. */
   dropCells?: { cells: CellCoord[]; valid: boolean } | null;
   showIds: boolean;
@@ -511,6 +520,8 @@ export function renderBoard(ctx: CanvasRenderingContext2D, opts: BoardRenderOpti
   const keyBlockCenters: Array<{ keyId: number; cx: number; cy: number }> = [];
   const lockCenters: Array<{ keyId: number; cx: number; cy: number }> = [];
 
+  const posed: Array<() => void> = [];
+
   // 4. Obstacles, spawners & blocks, top row first so lower ones overlap like in the game
   for (let y = rows - 1; y >= 0; y--) {
     for (let x = 0; x < columns; x++) {
@@ -553,6 +564,7 @@ export function renderBoard(ctx: CanvasRenderingContext2D, opts: BoardRenderOpti
       if (info.KeyId > 0) keyBlockCenters.push({ keyId: info.KeyId, cx: centerX, cy: centerY });
       if (info.Type === MechanicObject.ChainLock) lockCenters.push({ keyId: info.ChainKeyId, cx: centerX, cy: centerY });
 
+      const drawAll = () => {
       if (opts.highlightBlockIds?.has(info.ID)) drawBlockHalo(ctx, geoms, '#1FB84A');
       else if (opts.selectedBlockIds?.includes(info.ID)) drawBlockHalo(ctx, geoms, '#0A84FF');
 
@@ -579,12 +591,34 @@ export function renderBoard(ctx: CanvasRenderingContext2D, opts: BoardRenderOpti
       if (steps && steps.length > 0) {
         drawBadge(ctx, centerX, centerY - 16, `#${steps.join(',')}`, '#30D158', '#061A0B', 11);
       }
+      };
+      const pose = opts.poses?.get(info.ID);
+      if (!pose) {
+        drawAll();
+        continue;
+      }
+      posed.push(() => {
+        ctx.save();
+        ctx.globalAlpha = pose.alpha;
+        ctx.translate(centerX + pose.dx * CELL_SIZE, centerY - pose.dy * CELL_SIZE);
+        ctx.scale(pose.scale, pose.scale);
+        ctx.translate(-centerX, -centerY);
+        drawAll();
+        ctx.restore();
+      });
     }
   }
+  for (const draw of posed) draw();
 
   // 5. Things standing over the blocks: clips, gate frames, elevator contents, mega crates, curtains
   if (opts.showOverlays) {
-    for (const conn of wave.DataConnections) drawConnection(ctx, conn.ListIDObjects, blockInfos, rows);
+    for (const conn of wave.DataConnections) {
+      const pose = opts.poses?.get(conn.ListIDObjects[0]);
+      ctx.save();
+      if (pose) ctx.translate(pose.dx * CELL_SIZE, -pose.dy * CELL_SIZE);
+      drawConnection(ctx, conn.ListIDObjects, blockInfos, rows);
+      ctx.restore();
+    }
     for (const g of wave.DataObjectGates) {
       const { px, py } = dataToScreen(g.Position.X, g.Position.Y, rows);
       drawGateFrame(ctx, px, py, g.IDColor);

@@ -28,6 +28,7 @@ export interface SimMove {
 
 export type DeadLevelReason =
   | 'PassengerBusMismatch'
+  | 'BusesNeverFill'
   | 'NoReachablePair'
   | 'QueueOverflowDeadlock'
   | 'BombUnavoidable'
@@ -40,10 +41,11 @@ export interface SolutionPath {
   strategyTag: string;
 }
 
-export interface ChokePoint {
-  stepIndex: number;
-  move: SimMove;
-  totalMovesAvailable: number;
+/** What is known about a game in progress: `dead` is proven, `unknown` means the time ran out. */
+export interface PlayPlan {
+  outcome: 'solvable' | 'dead' | 'unknown';
+  /** The winning moves, or for the other outcomes the longest line found. */
+  moves: SimMove[];
 }
 
 export type DifficultyTier = 'Easy' | 'Normal' | 'Hard' | 'SuperHard' | 'Unsolvable' | 'Unknown';
@@ -72,7 +74,6 @@ export interface SolveOptions {
 export interface SolveReport {
   solvable: boolean;
   solutions: SolutionPath[];
-  chokePoints: ChokePoint[];
   /** SearchBudgetExceeded = limits were hit, which proves nothing; the other reasons mean every known move was tried. */
   deadReason?: DeadLevelReason;
   deadDetail?: string;

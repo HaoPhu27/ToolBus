@@ -2,6 +2,7 @@
  * Multi-Solution Best-First Solver, Choke-Point Detector, Monte Carlo Difficulty Estimator,
  * Deadlock Diagnoser, and Live Hint Provider for BusPopGame.
  */
+import { getColorName } from '../color/ColorManager';
 import { DataLevel } from '../level/DataLevel';
 import { computePassengerBalance } from '../validator/LevelValidator';
 import {
@@ -9,15 +10,16 @@ import {
   createSimState,
   findPopMoves,
   findSlideMoves,
+  findStuckBuses,
   hashSimState,
   SimState,
 } from './Simulator';
 import { mulberry32 } from './random';
 import {
-  ChokePoint,
   DeadLevelReason,
   DifficultyEstimate,
   DifficultyTier,
+  PlayPlan,
   SimMove,
   SolutionPath,
   SolveOptions,
@@ -32,11 +34,23 @@ interface SearchNode {
   idleSlides: number;
 }
 
-/** Beam widths tried in turn: a narrow beam finds easy solutions fast, wider ones handle tight levels. */
-const BEAM_WIDTHS = [4, 16, 60, 200, 600];
-/** Reposition moves kept per state; every other reachable resting spot is skipped. */
-const MAX_SLIDES = 14;
-const MAX_SLIDES_PER_BLOCK = 3;
+interface SearchPass {
+  /** States kept after each pop. */
+  width: number;
+  /** Reposition moves tried per state, in total and per block; other reachable resting spots are skipped. */
+  slides: number;
+  slidesPerBlock: number;
+  /** Also look for repositions while plenty of pairs can pop anyway. */
+  alwaysSlide: boolean;
+}
+
+/** Passes tried in turn: narrow ones find easy solutions fast, the last ones handle tight levels. */
+const PASSES: readonly SearchPass[] = [
+  ...[4, 16, 60, 200].map((width) => ({ width, slides: 14, slidesPerBlock: 3, alwaysSlide: false })),
+  { width: 60, slides: 40, slidesPerBlock: 6, alwaysSlide: true },
+  { width: 600, slides: 14, slidesPerBlock: 3, alwaysSlide: false },
+  { width: 400, slides: 80, slidesPerBlock: 12, alwaysSlide: true },
+];
 /** Longest run of reposition moves tried while no pair can pop at all. */
 const MAX_IDLE_SLIDES = 3;
 
@@ -65,16 +79,16 @@ function scoreState(state: SimState): number {
 }
 
 /** Nearest resting spots, a few per block, so one very mobile block does not crowd out the others. */
-function pickSlides(state: SimState): { slides: SimMove[]; cut: boolean } {
+function pickSlides(state: SimState, pass: SearchPass): { slides: SimMove[]; cut: boolean } {
   const all = findSlideMoves(state);
   const perBlock = new Map<number, number>();
   const slides: SimMove[] = [];
   for (const mv of all) {
     const n = perBlock.get(mv.moveBlockId) ?? 0;
-    if (n >= MAX_SLIDES_PER_BLOCK) continue;
+    if (n >= pass.slidesPerBlock) continue;
     perBlock.set(mv.moveBlockId, n + 1);
     slides.push(mv);
-    if (slides.length >= MAX_SLIDES) break;
+    if (slides.length >= pass.slides) break;
   }
   return { slides, cut: slides.length < all.length };
 }
@@ -117,7 +131,7 @@ function searchSingleSolution(
     return res;
   };
 
-  for (const width of BEAM_WIDTHS) {
+  for (const pass of PASSES) {
     let cut = false;
     let layer: SearchNode[] = [{ state: startState, moves: [], score: 0, idleSlides: 0 }];
     const visited = new Set<string>([hashSimState(startState)]);
@@ -167,11 +181,11 @@ function searchSingleSolution(
 
         // One layer = one pop. A reposition is only worth keeping when it opens a pair that was out of reach;
         // plain repositioning is kept only while nothing can pop at all.
-        if (pops.length > 3 && pops.some((m) => docked.has(m.colorId))) {
+        if (!pass.alwaysSlide && pops.length > 3 && pops.some((m) => docked.has(m.colorId))) {
           cut = true;
           continue;
         }
-        const picked = pickSlides(node.state);
+        const picked = pickSlides(node.state, pass);
         if (picked.cut) cut = true;
         const known = new Set(pops.map(pairOf));
         for (const slide of picked.slides) {
@@ -191,8 +205,8 @@ function searchSingleSolution(
         }
       }
       nextLayer.sort((a, b) => b.score - a.score);
-      if (nextLayer.length > width) {
-        nextLayer.length = width;
+      if (nextLayer.length > pass.width) {
+        nextLayer.length = pass.width;
         cut = true;
       }
       layer = nextLayer;
@@ -274,6 +288,32 @@ function runMonteCarloDifficulty(
   };
 }
 
+/** Replays `moves`, re-aiming each one at the current board; null when one is no longer possible or the end is not a win. */
+function replayToWin(start: SimState, moves: readonly SimMove[]): SimMove[] | null {
+  const played: SimMove[] = [];
+  let cur = start;
+  for (const mv of moves) {
+    const found =
+      mv.blockBId >= 0
+        ? findPopMoves(cur).find((m) => m.blockAId === mv.blockAId && m.blockBId === mv.blockBId)
+        : findSlideMoves(cur).find((m) => m.moveBlockId === mv.moveBlockId && m.targetX === mv.targetX && m.targetY === mv.targetY);
+    if (!found) return null;
+    played.push(found);
+    cur = applyMove(cur, found);
+  }
+  return cur.status === 'won' ? played : null;
+}
+
+/** Drops every reposition move the solution can do without, so a guide shows only drags that matter. */
+function dropNeedlessSlides(start: SimState, moves: SimMove[]): SimMove[] {
+  let best = moves;
+  for (let i = best.length - 1; i >= 0; i--) {
+    if (best[i].blockBId >= 0) continue;
+    best = replayToWin(start, best.filter((_, k) => k !== i)) ?? best;
+  }
+  return best;
+}
+
 export function solveLevel(level: DataLevel, opts: SolveOptions = {}): SolveReport {
   const t0 = performance.now();
   const maxStates = opts.maxStates ?? 4500;
@@ -281,30 +321,43 @@ export function solveLevel(level: DataLevel, opts: SolveOptions = {}): SolveRepo
   const rollouts = opts.rollouts ?? 24;
   const timeBudgetMs = opts.timeBudgetMs ?? 2500;
 
-  // Quick static check: total passenger/seat balance
-  const balance = computePassengerBalance(level);
-  if (balance.diff !== 0) {
-    return {
-      solvable: false,
-      solutions: [],
-      chokePoints: [],
-      deadReason: 'PassengerBusMismatch',
-      deadDetail: `Tổng khách (${balance.totalPassengers}) khác tổng ghế trống (${balance.totalBusSeats})`,
-      bestAttemptMoves: [],
-      statesExplored: 0,
-      solveTimeMs: Math.round(performance.now() - t0),
-      difficulty: {
-        tier: 'Unsolvable',
-        winRate: 0,
-        peakQueue: 0,
-        avgBranching: 0,
-        rollouts: 0,
-        loseBreakdown: { queueOverflow: 0, noMove: 0, bomb: 0 },
-      },
-    };
+  const startState = createSimState(level, opts.rules);
+  const unsolvable = (deadReason: DeadLevelReason, deadDetail: string): SolveReport => ({
+    solvable: false,
+    solutions: [],
+    deadReason,
+    deadDetail,
+    bestAttemptMoves: [],
+    statesExplored: 0,
+    solveTimeMs: Math.round(performance.now() - t0),
+    difficulty: {
+      tier: 'Unsolvable',
+      winRate: 0,
+      peakQueue: 0,
+      avgBranching: 0,
+      rollouts: 0,
+      loseBreakdown: { queueOverflow: 0, noMove: 0, bomb: 0 },
+    },
+  });
+
+  // Spare seats do no harm: the game is won once nobody is left waiting
+  const short = computePassengerBalance(level).rows.find((row) => row.totalPassengers > row.busSeats);
+  if (short) {
+    return unsolvable(
+      'PassengerBusMismatch',
+      `Màu ${getColorName(short.colorId)} có ${short.totalPassengers} khách nhưng chỉ có ${short.busSeats} ghế, nên luôn còn khách không có xe.`,
+    );
+  }
+  const stuck = findStuckBuses(startState);
+  if (stuck) {
+    const buses = stuck.docks.map((d) => getColorName(d.colorId)).join(' và ');
+    const people = [...stuck.waiting.keys()].map(getColorName).join(', ');
+    return unsolvable(
+      'BusesNeverFill',
+      `Xe ${buses} đứng ở bến mà không bao giờ đủ khách, nên xe phía sau không vào được để đón khách ${people}. Hãy đổi thứ tự hoặc số ghế của xe.`,
+    );
   }
 
-  const startState = createSimState(level, opts.rules);
   const solutions: SolutionPath[] = [];
   const penalizedFirstPairs = new Set<string>();
   let totalStates = 0;
@@ -319,6 +372,8 @@ export function solveLevel(level: DataLevel, opts: SolveOptions = {}): SolveRepo
     lastSearch = res;
 
     if (!res.won) break;
+    if (res.moves.length > 0) penalizedFirstPairs.add(`${res.moves[0].blockAId}:${res.moves[0].blockBId}`);
+    res.moves = dropNeedlessSlides(startState, res.moves);
 
     const sig = res.moves.map((m) => `${m.blockAId}:${m.blockBId}`).join('>');
     if (!solutions.some((ex) => ex.moves.map((m) => `${m.blockAId}:${m.blockBId}`).join('>') === sig)) {
@@ -334,24 +389,8 @@ export function solveLevel(level: DataLevel, opts: SolveOptions = {}): SolveRepo
               : 'Balanced',
       });
     }
-    if (res.moves.length > 0) {
-      penalizedFirstPairs.add(`${res.moves[0].blockAId}:${res.moves[0].blockBId}`);
-    }
   }
-
-  // Detect Choke Points along Solution 1
-  const chokePoints: ChokePoint[] = [];
-  if (solutions.length > 0) {
-    let cur = createSimState(level, opts.rules);
-    const sol = solutions[0].moves;
-    for (let i = 0; i < sol.length; i++) {
-      const available = findPopMoves(cur);
-      if (available.length === 1) {
-        chokePoints.push({ stepIndex: i, move: sol[i], totalMovesAvailable: 1 });
-      }
-      cur = applyMove(cur, sol[i]);
-    }
-  }
+  solutions.sort((a, b) => a.steps - b.steps || a.peakQueue - b.peakQueue);
 
   const solvable = solutions.length > 0;
   let deadReason: DeadLevelReason | undefined;
@@ -391,7 +430,6 @@ export function solveLevel(level: DataLevel, opts: SolveOptions = {}): SolveRepo
   return {
     solvable,
     solutions,
-    chokePoints,
     deadReason,
     deadDetail,
     bestAttemptMoves: bestAttempt,
@@ -401,13 +439,10 @@ export function solveLevel(level: DataLevel, opts: SolveOptions = {}): SolveRepo
   };
 }
 
-/**
- * Fast live Hint provider for Playtest mode: returns the next recommended move from current state.
- */
-export function getNextHint(state: SimState): SimMove | null {
-  const res = searchSingleSolution(state, 1500, 600);
-  if (res.won && res.moves.length > 0) return res.moves[0];
-  if (res.bestAttempt.length > 0) return res.bestAttempt[0];
-  const moves = findPopMoves(state);
-  return moves[0] ?? null;
+/** The rest of a solution from any point of a game, or proof that there is none left. */
+export function planFrom(state: SimState, timeBudgetMs: number): PlayPlan {
+  if (findStuckBuses(state)) return { outcome: 'dead', moves: [] };
+  const res = searchSingleSolution(state, 100_000, timeBudgetMs);
+  if (res.won) return { outcome: 'solvable', moves: dropNeedlessSlides(state, res.moves) };
+  return { outcome: res.exhausted ? 'dead' : 'unknown', moves: res.bestAttempt };
 }

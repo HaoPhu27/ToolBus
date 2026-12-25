@@ -4,6 +4,13 @@ Tất cả thay đổi đáng chú ý của **BusPop Level Studio** được ghi
 
 ## [Unreleased] — 2026-12-24
 
+### Playtest và Giải: diễn hoạt từng khối một, sát luật game hơn
+- **Giải & Hướng dẫn:** mỗi bước chỉ kéo một khối (khối dính đi cùng bạn của nó). Từng việc hiện lần lượt có chú thích: kéo khối theo đường đi, nổ cặp, nổ dây chuyền, khách chạy ra, xe rời / vào bến. Có phát, tạm dừng, tới / lùi từng bước, tốc độ 0.5× – 2×, phím cách và ← →.
+- Lời giải bỏ các bước dời khối thừa, xếp cách ngắn nhất lên đầu. Màn khó tự tìm sâu thêm tối đa 40 giây; giải được 198/200 màn `Levels` ngay ở lượt test nhanh.
+- **Playtest:** khối bám theo tay và bị chặn như trong game, viền sáng cặp sắp nổ, diễn hoạt khách và xe. Sau mỗi bước tự kiểm tra ở luồng nền: còn thắng được không, còn mấy bước.
+- Báo ngay màn chắc chắn thua vì xe ở bến không bao giờ đủ khách, chặn xe phía sau.
+- **Sửa luật:** xe mới vào bến đón cả khách đang tràn (`QueueController.PullQueue`); màn dư ghế không còn bị báo không giải được.
+
 ### Sửa số ghế ngay ở hàng xe
 - Bảng hàng xe có dòng **số ghế** cho xe đang chọn: nhập số, bấm − / +, hoặc bấm xe rồi gõ `2`–`6`.
 
