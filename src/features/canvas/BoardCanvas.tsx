@@ -4,7 +4,8 @@ import { getColorHex, getColorName, getContrastText } from '@/core/color/ColorMa
 import { computePassengerBalance } from '@/core/validator/LevelValidator';
 import { directionLabel, getBlockCells, rotateDirectionCW } from '@/core/constants/blockShapes';
 import { DataBlockInfo, getWaveDimensions, MechanicObject } from '@/core/level/DataLevel';
-import { isBlockType } from '@/core/level/DataLevelConvert';
+import { convertDataBus, isBlockType } from '@/core/level/DataLevelConvert';
+import { GAME_COMPAT } from '@/core/constants/mechanics';
 import {
   addConnection,
   eraseAt,
@@ -24,11 +25,13 @@ import {
 import { brushFromBlock, useEditorStore } from '@/store/useEditorStore';
 import {
   BOARD_PAD,
+  boardCanvasSize,
   CELL_SIZE,
   getGhostBlockCells,
   renderBoard,
   screenToData,
 } from './boardRenderer';
+import { busFromData, dockRects, Station } from './station';
 
 export const BoardCanvas: React.FC = React.memo(() => {
   const level = useEditorStore((s) => s.level);
@@ -46,6 +49,8 @@ export const BoardCanvas: React.FC = React.memo(() => {
 
   const commitLevel = useEditorStore((s) => s.commitLevel);
   const setSelectedTarget = useEditorStore((s) => s.setSelectedTarget);
+  const setInspectorTab = useEditorStore((s) => s.setInspectorTab);
+  const simRules = useEditorStore((s) => s.simRules);
   const setHighlightColorId = useEditorStore((s) => s.setHighlightColorId);
   const toggleSelectedBlockId = useEditorStore((s) => s.toggleSelectedBlockId);
   const clearSelectedBlockIds = useEditorStore((s) => s.clearSelectedBlockIds);
@@ -74,19 +79,32 @@ export const BoardCanvas: React.FC = React.memo(() => {
   const [panStart, setPanStart] = useState<{ x: number; y: number; panX: number; panY: number } | null>(null);
   const spaceHeldRef = useRef(false);
 
-  const canvasLogicalW = columns * CELL_SIZE + BOARD_PAD * 2;
-  const canvasLogicalH = rows * CELL_SIZE + BOARD_PAD * 2 + 24;
+  const { width: canvasLogicalW, height: canvasLogicalH } = boardCanvasSize(columns, rows);
+  const stationTop = BOARD_PAD + rows * CELL_SIZE;
+  const station = useMemo<Station>(() => {
+    const metas = new Map((wave?.DataObjectBusMetas ?? []).map((m) => [m.BusID, m]));
+    return {
+      docks: Array.from({ length: GAME_COMPAT.DEFAULT_DOCK_COUNT }, (_, i) => {
+        const v = wave?.DataBusQueue[i];
+        return v === undefined ? null : busFromData(v, metas.get(convertDataBus(v).id));
+      }),
+      waiting: [],
+      slots: simRules.queueCapacity,
+      openSlots: Math.max(1, simRules.queueCapacity - simRules.lockedQueueSlots),
+      selectedDock: selectedTarget?.kind === 'bus' ? selectedTarget.index : undefined,
+    };
+  }, [wave, simRules, selectedTarget]);
 
   const fitToBoard = useCallback(() => {
     const el = containerRef.current;
     if (!el || canvasLogicalW <= 0 || canvasLogicalH <= 0) return;
-    // The +/- Row and Col buttons scale with the board; the balance strip on top does not
+    // The +/- buttons beside the board scale with it; the balance strip on top does not
     const strip = 48;
-    const zoomW = (el.clientWidth - 16) / (canvasLogicalW + 200);
-    const zoomH = (el.clientHeight - strip - 8) / (canvasLogicalH + 96);
+    const zoomW = (el.clientWidth - 16) / (canvasLogicalW + (rows < 5 ? 400 : 210));
+    const zoomH = (el.clientHeight - strip) / canvasLogicalH;
     const zoom = Math.max(0.42, Math.min(1.5, zoomW, zoomH));
     setCamera({ zoom: Math.floor(zoom * 100) / 100, panX: 0, panY: strip / 2 });
-  }, [canvasLogicalW, canvasLogicalH, setCamera]);
+  }, [canvasLogicalW, canvasLogicalH, rows, setCamera]);
 
   // Auto-fit cleanly whenever Level ID, grid dimensions, or container size change
   useEffect(() => {
@@ -286,6 +304,7 @@ export const BoardCanvas: React.FC = React.memo(() => {
 
     renderBoard(ctx, {
       wave,
+      station,
       showIds,
       showCoords,
       showOverlays,
@@ -301,6 +320,7 @@ export const BoardCanvas: React.FC = React.memo(() => {
     ctx.restore();
   }, [
     wave,
+    station,
     canvasLogicalW,
     canvasLogicalH,
     showIds,
@@ -322,6 +342,19 @@ export const BoardCanvas: React.FC = React.memo(() => {
     }
 
     const cell = getCellFromEvent(e);
+    if (!cell && e.button === 0) {
+      // A bus standing at a dock can be picked right here
+      const rect = e.currentTarget.getBoundingClientRect();
+      const x = ((e.clientX - rect.left) / rect.width) * canvasLogicalW;
+      const y = ((e.clientY - rect.top) / rect.height) * canvasLogicalH;
+      const dock = dockRects(canvasLogicalW, stationTop, station.docks.length).findIndex(
+        (r) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h,
+      );
+      if (dock >= 0 && station.docks[dock]) {
+        setSelectedTarget({ kind: 'bus', index: dock });
+        setInspectorTab('inspect');
+      }
+    }
     if (!cell || !wave) return;
 
     // Right click: Shift+Right erases; Right-Click ROTATES direction CW 90°!
@@ -710,23 +743,24 @@ export const BoardCanvas: React.FC = React.memo(() => {
           transformOrigin: 'center center',
         }}
       >
+        <div className="station-band" style={{ top: stationTop }} />
         {/* Top Resize */}
-        <div className="absolute -top-12 left-1/2 flex -translate-x-1/2 items-center gap-2">
+        <div className={`absolute right-full mr-3 flex gap-2 ${rows < 5 ? '' : 'flex-col'}`} style={{ top: BOARD_PAD }}>
           <EdgeBtn onClick={() => handleResize('top', 1)} title="Thêm hàng trên (+Top)" label="+ Row" variant="add" />
           <EdgeBtn onClick={() => handleResize('top', -1)} title="Xoá hàng trên (-Top)" label="− Row" variant="remove" />
         </div>
         {/* Bottom Resize */}
-        <div className="absolute -bottom-12 left-1/2 flex -translate-x-1/2 items-center gap-2">
+        <div className={`absolute right-full mr-3 flex gap-2 ${rows < 5 ? '' : 'flex-col'}`} style={{ bottom: canvasLogicalH - stationTop }}>
           <EdgeBtn onClick={() => handleResize('bottom', 1)} title="Thêm hàng đáy (+Bottom)" label="+ Row" variant="add" />
           <EdgeBtn onClick={() => handleResize('bottom', -1)} title="Xoá hàng đáy (-Bottom)" label="− Row" variant="remove" />
         </div>
         {/* Left Resize */}
-        <div className="absolute top-1/2 -left-24 flex -translate-y-1/2 flex-col gap-2">
+        <div className="absolute -left-24 flex -translate-y-1/2 flex-col gap-2" style={{ top: BOARD_PAD + (rows * CELL_SIZE) / 2 }}>
           <EdgeBtn onClick={() => handleResize('left', 1)} title="Thêm cột trái (+Left)" label="+ Col" variant="add" />
           <EdgeBtn onClick={() => handleResize('left', -1)} title="Xoá cột trái (-Left)" label="− Col" variant="remove" />
         </div>
         {/* Right Resize */}
-        <div className="absolute top-1/2 -right-24 flex -translate-y-1/2 flex-col gap-2">
+        <div className="absolute -right-24 flex -translate-y-1/2 flex-col gap-2" style={{ top: BOARD_PAD + (rows * CELL_SIZE) / 2 }}>
           <EdgeBtn onClick={() => handleResize('right', 1)} title="Thêm cột phải (+Right)" label="+ Col" variant="add" />
           <EdgeBtn onClick={() => handleResize('right', -1)} title="Xoá cột phải (-Right)" label="− Col" variant="remove" />
         </div>
@@ -734,7 +768,7 @@ export const BoardCanvas: React.FC = React.memo(() => {
         <canvas
           ref={canvasRef}
           style={{ width: canvasLogicalW, height: canvasLogicalH }}
-          className="cursor-crosshair"
+          className="relative cursor-crosshair"
           onMouseDown={handleMouseDown}
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}

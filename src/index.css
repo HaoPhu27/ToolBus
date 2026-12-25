@@ -58,6 +58,28 @@ input[type='checkbox'] {
   box-shadow: var(--shadow-panel);
 }
 
+/* Continues the station's sand and road past the canvas; colors and offsets as in station.ts */
+.station-band {
+  position: absolute;
+  left: 50%;
+  width: 6400px;
+  height: 3000px;
+  margin-left: -3200px;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg, transparent 19px, #bcc2cf 19px 61px, transparent 61px) 0 178px / 80px 5px repeat-x,
+    linear-gradient(
+      180deg,
+      #5f9a2c 6px,
+      #e5b996 6px 12px,
+      #fdcea8 12px 81px,
+      #a5744f 81px 83px,
+      #fff0dc 83px 87px,
+      #a5744f 87px 88px,
+      #566385 88px
+    );
+}
+
 /* Crisp Inset Track (for Segmented Controls & Sub-cards) */
 .inset-track {
   background-color: var(--bg-inset);

@@ -26,7 +26,8 @@ import {
   simStateToDataWave,
 } from '@/core/solver/Simulator';
 import { SimMove, SolveReport } from '@/core/solver/types';
-import { BOARD_PAD, CELL_SIZE, renderBoard } from '@/features/canvas/boardRenderer';
+import { boardCanvasSize, renderBoard } from '@/features/canvas/boardRenderer';
+import { stationFromSim } from '@/features/canvas/station';
 import { useEditorStore } from '@/store/useEditorStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 
@@ -178,8 +179,7 @@ export const SolverModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     if (!canvas || !currentState) return;
     const wave = simStateToDataWave(currentState);
     const { columns, rows } = getWaveDimensions(wave);
-    const logicalW = columns * CELL_SIZE + BOARD_PAD * 2;
-    const logicalH = rows * CELL_SIZE + BOARD_PAD * 2 + 24;
+    const { width: logicalW, height: logicalH } = boardCanvasSize(columns, rows);
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.round(logicalW * dpr);
     canvas.height = Math.round(logicalH * dpr);
@@ -191,6 +191,7 @@ export const SolverModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     ctx.clearRect(0, 0, logicalW, logicalH);
     renderBoard(ctx, {
       wave,
+      station: stationFromSim(currentState),
       showIds: true,
       showCoords: false,
       showOverlays: true,
@@ -392,8 +393,8 @@ export const SolverModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             </div>
           )}
 
-          <div className="board-stage flex max-h-[400px] w-full items-center justify-center overflow-auto rounded-xl">
-            <canvas ref={canvasRef} className="max-h-[390px] w-auto object-contain" />
+          <div className="board-stage flex max-h-[56vh] w-full items-center justify-center overflow-auto rounded-xl">
+            <canvas ref={canvasRef} className="max-h-[55vh] w-auto object-contain" />
           </div>
 
           {/* Live Docks & Waiting Queue Bar */}

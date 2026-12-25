@@ -814,6 +814,17 @@ export function drawBlockPipe(
   if (queue.length > 0) drawQueueDots(ctx, queue.map((q) => q.colorId), cx, py + S - 6);
 }
 
+/** Passenger seen from the front, standing on `bottom`. */
+export function drawPassenger(ctx: Ctx, cx: number, bottom: number, colorId: number, scale = 1): void {
+  ctx.save();
+  ctx.translate(cx, bottom);
+  ctx.scale(scale, scale);
+  roundRect(ctx, -11, -23, 22, 23, [11, 11, 5, 5]);
+  inked(ctx, getColorHex(colorId), shade(getShadowColorHex(colorId), -0.42), 1.6);
+  drawFace(ctx, 0, -11, 0.52);
+  ctx.restore();
+}
+
 /** Passenger pipe: cap and passenger in the next color. */
 export function drawSpawnPipe(ctx: Ctx, px: number, py: number, queue: number[]): void {
   const cx = px + HALF;
@@ -828,9 +839,7 @@ export function drawSpawnPipe(ctx: Ctx, px: number, py: number, queue: number[])
   ctx.fillStyle = '#1D1838';
   ctx.fill();
   if (next) {
-    roundRect(ctx, cx - 13, py + 5, 26, 24, [13, 13, 6, 6]);
-    inked(ctx, getColorHex(next), shade(getShadowColorHex(next), -0.42), 1.8);
-    drawFace(ctx, cx, py + 17, 0.62);
+    drawPassenger(ctx, cx, py + 29, next, 1.1);
     drawQueueDots(ctx, queue, cx, py + S - 6);
   }
   drawCount(ctx, queue.length, px + S - 13, py + 38, 21);

@@ -14,7 +14,8 @@ import {
   tryDragBlockTo,
 } from '@/core/solver/Simulator';
 import { SimMove } from '@/core/solver/types';
-import { BOARD_PAD, CELL_SIZE, renderBoard, screenToData } from '@/features/canvas/boardRenderer';
+import { boardCanvasSize, renderBoard, screenToData } from '@/features/canvas/boardRenderer';
+import { stationFromSim } from '@/features/canvas/station';
 import { SimHudBar } from '@/features/solver/SolverModal';
 import { useEditorStore } from '@/store/useEditorStore';
 
@@ -35,8 +36,7 @@ export const PlaytestModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   const state = history[history.length - 1];
   const wave = useMemo(() => simStateToDataWave(state), [state]);
   const { columns, rows } = getWaveDimensions(wave);
-  const logicalW = columns * CELL_SIZE + BOARD_PAD * 2;
-  const logicalH = rows * CELL_SIZE + BOARD_PAD * 2 + 24;
+  const { width: logicalW, height: logicalH } = boardCanvasSize(columns, rows);
 
   const availableMoves = useMemo(() => findPopMoves(state), [state]);
 
@@ -106,6 +106,7 @@ export const PlaytestModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     ctx.clearRect(0, 0, logicalW, logicalH);
     renderBoard(ctx, {
       wave,
+      station: stationFromSim(state),
       showIds: true,
       showCoords: false,
       showOverlays: true,
@@ -215,10 +216,10 @@ export const PlaytestModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <div className="flex flex-col items-center rounded-xl border border-white/10 bg-[#0B0D12] p-3 lg:col-span-8">
-          <div className="board-stage flex max-h-[420px] w-full items-center justify-center overflow-auto rounded-xl">
+          <div className="board-stage flex max-h-[62vh] w-full items-center justify-center overflow-auto rounded-xl">
             <canvas
               ref={canvasRef}
-              className="max-h-[410px] w-auto cursor-grab object-contain active:cursor-grabbing"
+              className="max-h-[61vh] w-auto cursor-grab object-contain active:cursor-grabbing"
               onMouseDown={handleMouseDown}
               onMouseMove={handleMouseMove}
               onMouseUp={handleMouseUp}

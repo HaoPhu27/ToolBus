@@ -55,14 +55,22 @@ import {
   drawTag,
   roundRect,
 } from './mechanicArt';
+import { drawStation, drawStationGround, Station, STATION_H } from './station';
 
 import { SimMove } from '@/core/solver/types';
 
 export { CELL_SIZE };
 export const BOARD_PAD = 36;
 
+/** Canvas size for a board of this many cells, waiting slots and docks included. */
+export const boardCanvasSize = (columns: number, rows: number) => ({
+  width: columns * CELL_SIZE + BOARD_PAD * 2,
+  height: BOARD_PAD + rows * CELL_SIZE + STATION_H,
+});
+
 export interface BoardRenderOptions {
   wave: DataWave;
+  station: Station;
   showIds: boolean;
   showCoords: boolean;
   showOverlays: boolean;
@@ -391,25 +399,13 @@ export function renderBoard(ctx: CanvasRenderingContext2D, opts: BoardRenderOpti
   // 1. Grass around and under the board
   drawGrass(ctx, BOARD_PAD - 10, BOARD_PAD - 10, boardW + 20, boardH + 20, 16);
 
-  // Bottom queue/dock indicator bar below row 0
-  ctx.save();
-  const barY = BOARD_PAD + boardH + 14;
-  const dockText = boardW >= 200 ? '▼  HÀNG CHỜ & BẾN XE  ▼' : '▼ BẾN XE ▼';
-  ctx.font = '700 11px -apple-system, Inter, system-ui, sans-serif';
-  const pillW = Math.max(boardW, ctx.measureText(dockText).width + 20);
-  roundRect(ctx, BOARD_PAD + (boardW - pillW) / 2, barY, pillW, 20, 10);
-  ctx.fillStyle = '#59618A';
-  ctx.fill();
-  ctx.fillStyle = '#FFFFFF';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(dockText, BOARD_PAD + boardW / 2, barY + 10.5);
-  ctx.restore();
-
   // 2. Sand floor, or grass on Wall cells
+  const stationTop = BOARD_PAD + boardH;
+  // Below row 0 the sand of the station begins, so that side is open
   const isWall = (x: number, y: number) =>
-    x < 0 || y < 0 || x >= columns || y >= rows ||
-    getMechanicObject(wave.DataMapTanks[y].Values[x]) === MechanicObject.Wall;
+    y >= 0 && (
+    x < 0 || x >= columns || y >= rows ||
+    getMechanicObject(wave.DataMapTanks[y].Values[x]) === MechanicObject.Wall);
   const floorRadii = (x: number, y: number) => {
     const [up, down, left, right] = [isWall(x, y + 1), isWall(x, y - 1), isWall(x - 1, y), isWall(x + 1, y)];
     return [up && left, up && right, down && right, down && left].map((rounded) => (rounded ? 14 : 0));
@@ -421,6 +417,10 @@ export function renderBoard(ctx: CanvasRenderingContext2D, opts: BoardRenderOpti
       drawGrassLip(ctx, px, py, floorRadii(x, y));
     }
   }
+  const openColumns = Array.from({ length: columns }, (_, x) => x).filter((x) => !isWall(x, 0));
+  const canvasW = boardW + BOARD_PAD * 2;
+  drawStationGround(ctx, canvasW, stationTop, BOARD_PAD, CELL_SIZE, openColumns);
+  drawStation(ctx, opts.station, canvasW, stationTop);
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < columns; x++) {
       const { px, py } = dataToScreen(x, y, rows);

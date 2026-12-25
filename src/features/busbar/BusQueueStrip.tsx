@@ -6,6 +6,7 @@ import { convertDataBus } from '@/core/level/DataLevelConvert';
 import { addBus, autoFillBuses, removeBus, reorderBus } from '@/core/operations/LevelOperations';
 import { computePassengerBalance } from '@/core/validator/LevelValidator';
 import { useEditorStore } from '@/store/useEditorStore';
+import { busFromData } from '@/features/canvas/station';
 import { BusArt } from './BusArt';
 
 const DOCKS = GAME_COMPAT.DEFAULT_DOCK_COUNT;
@@ -42,7 +43,7 @@ export const BusQueueStrip: React.FC = React.memo(() => {
     const metas = new Map((wave?.DataObjectBusMetas ?? []).map((m) => [m.BusID, m]));
     return (wave?.DataBusQueue ?? []).map((v) => {
       const bus = convertDataBus(v);
-      return { ...bus, meta: metas.get(bus.id) };
+      return { ...bus, art: busFromData(v, metas.get(bus.id)) };
     });
   }, [wave]);
 
@@ -126,15 +127,6 @@ export const BusQueueStrip: React.FC = React.memo(() => {
 
   const selectedIndex = selectedTarget?.kind === 'bus' ? selectedTarget.index : -1;
   const dropsHere = (gap: number) => drag !== null && drag.gap === gap && gap !== drag.from && gap !== drag.from + 1;
-  const art = (i: number) => (
-    <BusArt
-      colorId={buses[i].idColor}
-      capacity={buses[i].capacity}
-      preSeated={buses[i].meta?.PreSeatedCount ?? 0}
-      secondaryId={buses[i].meta?.IDColorSecondary ?? 0}
-      seatColors={buses[i].meta?.ListIDColors ?? NO_COLORS}
-    />
-  );
 
   return (
     <div
@@ -204,7 +196,7 @@ export const BusQueueStrip: React.FC = React.memo(() => {
         role="listbox"
         aria-label="Thứ tự xe"
         className="relative flex min-h-0 flex-1 items-center overflow-x-auto px-3"
-        style={{ background: 'linear-gradient(180deg, #59618A 0%, #4C5378 100%)' }}
+        style={{ background: '#566385' }}
         onWheel={(e) => {
           if (e.deltaY !== 0) e.currentTarget.scrollLeft += e.deltaY;
         }}
@@ -265,7 +257,7 @@ export const BusQueueStrip: React.FC = React.memo(() => {
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
-                {art(i)}
+                <BusArt bus={bus.art} />
               </div>
               {i === DOCKS - 1 && buses.length > DOCKS && (
                 <div className="mx-2 h-24 w-1 shrink-0 rounded-full bg-white/45" title="Các xe phía sau đang chờ vào bến" />
@@ -281,14 +273,12 @@ export const BusQueueStrip: React.FC = React.memo(() => {
           className="pointer-events-none fixed z-[100] -translate-x-1/2 -translate-y-1/2 -rotate-2"
           style={{ left: drag.x, top: drag.y, filter: 'drop-shadow(0 10px 12px rgba(0,0,0,0.5))' }}
         >
-          {art(drag.from)}
+          <BusArt bus={buses[drag.from].art} />
         </div>
       )}
     </div>
   );
 });
-
-const NO_COLORS: number[] = [];
 
 /** Space between two buses; opens up where the dragged bus would land. */
 const DropGap: React.FC<{ active: boolean }> = ({ active }) => (

@@ -4,6 +4,11 @@ Tất cả thay đổi đáng chú ý của **BusPop Level Studio** được ghi
 
 ## [Unreleased] — 2026-12-24
 
+### Hàng chờ và bến xe dưới bàn chơi
+- Dưới bàn là 5 ô hàng chờ, vỉa hè, mặt đường và 2 xe đang ở bến như màn gameplay; Playtest và Solver hiện cả khách đang chờ / đã lên xe.
+- Xe vẽ lại theo game: mui trần, viền vàng, quay đầu sang phải, mỗi khách một ghế. Bấm xe ở bến để sửa.
+- Nút `+ / − Row` chuyển sang bên trái bàn.
+
 ### Bỏ nền đen quanh bàn chơi
 - Vùng quanh bàn (cả trong Playtest và Solver) là bãi cỏ như trong game; cỏ cao hơn nền cát, có mép và bóng.
 
