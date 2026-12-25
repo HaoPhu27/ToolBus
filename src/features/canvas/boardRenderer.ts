@@ -1,28 +1,11 @@
 /**
  * High-DPI HTML5 Canvas 2D renderer for BusPop DataWave (row 0 = BOTTOM).
- * Draws unified contiguous polyomino blocks, all 18 mechanics, 7 overlays,
+ * Lays out the board like the game (drawings in mechanicArt.ts) and adds the editor's own marks:
  * Key-Lock links, selection rings, hover ghosts, and optional step-map badges.
  */
-import {
-  ART_COLORS,
-  getColorHex,
-  getContrastText,
-  getShadowColorHex,
-} from '@/core/color/ColorManager';
-import {
-  BlockType,
-  CellCoord,
-  DataDirection,
-  quarterTurns,
-  getBlockCells,
-} from '@/core/constants/blockShapes';
-import {
-  BlockAxis,
-  DataBlockInfo,
-  DataWave,
-  getWaveDimensions,
-  MechanicObject,
-} from '@/core/level/DataLevel';
+import { getColorHex } from '@/core/color/ColorManager';
+import { BlockType, CellCoord, DataDirection, quarterTurns, getBlockCells } from '@/core/constants/blockShapes';
+import { BlockAxis, DataBlockInfo, DataWave, getWaveDimensions, MechanicObject } from '@/core/level/DataLevel';
 import {
   convertDataBlockInfo,
   convertDataBrickWall,
@@ -33,10 +16,47 @@ import {
   getCoreType,
   getMechanicObject,
 } from '@/core/level/DataLevelConvert';
+import {
+  BlockCellGeom,
+  BlockSkin,
+  CELL_SIZE,
+  cellGeoms,
+  drawAxisArrow,
+  drawBlockBody,
+  drawBlockHalo,
+  drawBlockPipe,
+  drawBomb,
+  drawBrickWall,
+  drawChain,
+  drawClip,
+  drawColorDot,
+  drawColorLock,
+  drawCount,
+  drawCrateBadge,
+  drawCurtain,
+  drawElevator,
+  drawElevatorQueue,
+  drawFloor,
+  drawGateFrame,
+  drawGatePad,
+  drawGrass,
+  drawGrassTuft,
+  drawIceShell,
+  drawKey,
+  drawLockCell,
+  drawMegaCrate,
+  drawOneWay,
+  drawPadlock,
+  drawQueueKeyBadge,
+  drawRock,
+  drawSpawnPipe,
+  drawTag,
+  roundRect,
+} from './mechanicArt';
 
 import { SimMove } from '@/core/solver/types';
 
-export const CELL_SIZE = 60;
+export { CELL_SIZE };
 export const BOARD_PAD = 36;
 
 export interface BoardRenderOptions {
@@ -83,17 +103,6 @@ export function screenToData(
   const y = rows - 1 - screenRow;
   if (x < 0 || x >= columns || y < 0 || y >= rows) return null;
   return { x, y };
-}
-
-function roundRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-): void {
-  roundRectPerCorner(ctx, x, y, w, h, r, r, r, r);
 }
 
 /** Draws a rectangle with independent corner radii (0 on connected internal corners -> zero notch!). */
@@ -217,6 +226,158 @@ function drawBadge(
   ctx.restore();
 }
 
+/** Clip across the longest shared edge of two stuck blocks. */
+function drawConnection(
+  ctx: CanvasRenderingContext2D,
+  ids: number[],
+  blocks: Map<number, { originX: number; originY: number; info: DataBlockInfo }>,
+  rows: number,
+): void {
+  const [a, b] = ids.map((id) => blocks.get(id));
+  if (!a || !b) return;
+  const cellsA = getBlockCells(a.originX, a.originY, a.info.BlockType, a.info.Direction);
+  const cellsB = new Set(getBlockCells(b.originX, b.originY, b.info.BlockType, b.info.Direction).map((c) => `${c.x},${c.y}`));
+  let best: { cells: CellCoord[]; dx: number; dy: number } = { cells: [], dx: 0, dy: 0 };
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const cells = cellsA.filter((c) => cellsB.has(`${c.x + dx},${c.y + dy}`));
+    if (cells.length > best.cells.length) best = { cells, dx, dy };
+  }
+  const color = (info: DataBlockInfo) =>
+    getCoreType(info) === MechanicObject.Stone ? '#999691' : getCoreType(info) === MechanicObject.Hidden ? '#5B6479' : getColorHex(info.IDColor);
+  const center = (cells: CellCoord[]) => {
+    const pts = cells.map((c) => dataToScreen(c.x, c.y, rows));
+    return {
+      cx: pts.reduce((s, p) => s + p.px, 0) / pts.length + CELL_SIZE / 2,
+      cy: pts.reduce((s, p) => s + p.py, 0) / pts.length + CELL_SIZE / 2,
+    };
+  };
+  if (best.cells.length === 0) {
+    // Invalid in the game (blocks must touch): keep the link visible so it can be fixed
+    const [p, q] = [center(cellsA), center([...cellsB].map((k) => ({ x: Number(k.split(',')[0]), y: Number(k.split(',')[1]) })))];
+    ctx.save();
+    ctx.setLineDash([8, 6]);
+    ctx.strokeStyle = '#FF453A';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(p.cx, p.cy);
+    ctx.lineTo(q.cx, q.cy);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+  const { cx, cy } = center(best.cells);
+  const half = CELL_SIZE / 2;
+  drawClip(ctx, cx + best.dx * half, cy - best.dy * half, best.cells.length, best.dx !== 0, color(a.info), color(b.info));
+}
+
+/** Where the game puts a badge: the middle of the block, or between two cells along `axis` (null = plain middle). */
+function badgeSpot(geoms: BlockCellGeom[], axis: BlockAxis | null): { cx: number; cy: number; between: boolean } {
+  const xs = geoms.map((g) => g.x);
+  const ys = geoms.map((g) => g.y);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const mid = { cx: (x0 + x1 + CELL_SIZE) / 2, cy: (y0 + y1 + CELL_SIZE) / 2 };
+  const cols = Math.round((x1 - x0) / CELL_SIZE) + 1;
+  const rows = Math.round((y1 - y0) / CELL_SIZE) + 1;
+  if (geoms.length === cols * rows) {
+    const between = axis === BlockAxis.Horizontal ? cols > 1 : axis === BlockAxis.Vertical ? rows > 1 : false;
+    return { ...mid, between };
+  }
+  const nearest = (spots: Array<{ cx: number; cy: number }>) =>
+    spots.reduce((a, b) => (Math.hypot(b.cx - mid.cx, b.cy - mid.cy) < Math.hypot(a.cx - mid.cx, a.cy - mid.cy) ? b : a));
+  const half = CELL_SIZE / 2;
+  const pairs = geoms
+    .filter((g) => (axis === BlockAxis.Horizontal && g.hasRight) || (axis === BlockAxis.Vertical && g.hasBottom))
+    .map((g) =>
+      axis === BlockAxis.Horizontal
+        ? { cx: g.x + CELL_SIZE, cy: g.y + half }
+        : { cx: g.x + half, cy: g.y + CELL_SIZE },
+    );
+  if (pairs.length > 0) return { ...nearest(pairs), between: true };
+  return { ...nearest(geoms.map((g) => ({ cx: g.x + half, cy: g.y + half }))), between: false };
+}
+
+/** Draws one block with everything the game shows on it, plus small tags for values the game hides. */
+export function drawBlock(ctx: CanvasRenderingContext2D, info: DataBlockInfo, geoms: BlockCellGeom[]): void {
+  const core = getCoreType(info);
+  const frozen = info.Type === MechanicObject.Ice;
+  const chained = info.Type === MechanicObject.ChainLock;
+  const single = geoms.length === 1;
+  const { cx, cy } = badgeSpot(geoms, null);
+  const twoLayer = core === MechanicObject.TwoLayer || core === MechanicObject.KeyTwoLayer;
+
+  const skin: BlockSkin =
+    core === MechanicObject.Stone
+      ? { kind: 'stone' }
+      : core === MechanicObject.Hidden
+        ? { kind: 'hidden' }
+        : core === MechanicObject.Crate
+          ? { kind: 'crate', colorId: info.CrateColor }
+          : { kind: 'color', colorId: info.IDColor, innerColorId: twoLayer ? info.InnerColor : 0 };
+  drawBlockBody(ctx, geoms, skin, core === MechanicObject.AxisBlock && single);
+
+  if (core === MechanicObject.AxisBlock) {
+    const spot = badgeSpot(geoms, info.Axis);
+    drawAxisArrow(ctx, spot.cx, spot.cy, info.Axis, spot.between);
+  } else if (core === MechanicObject.ColorLock) {
+    drawColorLock(ctx, geoms, cx, cy, info.LockColor);
+  } else if (core === MechanicObject.Crate) {
+    drawCrateBadge(ctx, cx, cy, info.CrateColor);
+  }
+
+  if (frozen) drawIceShell(ctx, geoms);
+
+  // A single cell under a chain has no room for both, so the game shrinks the padlock into the bottom-left corner
+  const hasBadge = core !== MechanicObject.Block && core !== MechanicObject.Stone && core !== MechanicObject.TwoLayer;
+  const smallLock = chained && single && hasBadge;
+  if (chained) {
+    const lock = lockSpot(geoms, cx, cy, hasBadge && !single);
+    const row = geoms.filter((g) => Math.abs(g.y + CELL_SIZE / 2 - lock.cy) <= CELL_SIZE / 2 + 1);
+    const col = geoms.filter((g) => Math.abs(g.x + CELL_SIZE / 2 - lock.cx) <= CELL_SIZE / 2 + 1);
+    const pad = 6;
+    drawChain(ctx, Math.min(...row.map((g) => g.x)) + pad, lock.cy, Math.max(...row.map((g) => g.x)) + CELL_SIZE - pad, lock.cy);
+    drawChain(ctx, lock.cx, Math.min(...col.map((g) => g.y)) + pad, lock.cx, Math.max(...col.map((g) => g.y)) + CELL_SIZE - pad);
+  }
+
+  if (core === MechanicObject.Bomb) {
+    if (smallLock) drawBomb(ctx, cx + 9, cy - 7, info.Bomb, 0.8);
+    else drawBomb(ctx, cx, cy, info.Bomb);
+  } else if (core === MechanicObject.Hidden) {
+    const near = single ? { x: cx + 14, y: cy + 11 } : { x: cx, y: cy };
+    drawCount(ctx, info.Hidden, near.x, near.y, single ? 25 : 30);
+  } else if (core === MechanicObject.QueueKey) {
+    drawQueueKeyBadge(ctx, cx, cy, smallLock ? 0.75 : 1);
+  } else if (core === MechanicObject.KeyBlock || core === MechanicObject.KeyTwoLayer) {
+    drawKey(ctx, cx, cy, info.KeyId);
+    drawTag(ctx, `K${info.KeyId}`, geoms[0].x + CELL_SIZE - 15, geoms[0].y + CELL_SIZE - 13);
+  }
+
+  if (chained) {
+    const lock = smallLock ? { cx: cx - 14, cy: cy + 11 } : lockSpot(geoms, cx, cy, hasBadge && !single);
+    drawPadlock(ctx, lock.cx, lock.cy, info.ChainKeyId, smallLock ? 0.62 : 1.05);
+    drawTag(ctx, `K${info.ChainKeyId}`, geoms[0].x + CELL_SIZE - 14, geoms[0].y + 12);
+    if (info.ChainKeyCount > 1) drawCount(ctx, info.ChainKeyCount, lock.cx + (smallLock ? 12 : 18), lock.cy + 14, 20);
+  }
+  if (frozen) {
+    const centerTaken = core !== MechanicObject.Block && core !== MechanicObject.Stone && core !== MechanicObject.TwoLayer;
+    drawCount(ctx, info.Ice, cx + (centerTaken ? 16 : 0), cy + (centerTaken ? 15 : 0), centerTaken ? 22 : 30, '#E8FBFF');
+  }
+
+  // Colors the player cannot see yet
+  if (core === MechanicObject.Hidden || core === MechanicObject.Crate) {
+    const corner = geoms.reduce((a, b) => (b.y < a.y || (b.y === a.y && b.x < a.x) ? b : a));
+    drawColorDot(ctx, info.IDColor, corner.x + 13, corner.y + 13);
+  }
+}
+
+/** The game keeps the padlock off a badge by moving it to the cell farthest from the middle. */
+function lockSpot(geoms: BlockCellGeom[], cx: number, cy: number, avoidMiddle: boolean): { cx: number; cy: number } {
+  if (!avoidMiddle) return { cx, cy };
+  const half = CELL_SIZE / 2;
+  return geoms
+    .map((g) => ({ cx: g.x + half, cy: g.y + half }))
+    .reduce((a, b) => (Math.hypot(b.cx - cx, b.cy - cy) > Math.hypot(a.cx - cx, a.cy - cy) ? b : a));
+}
+
 export function renderBoard(ctx: CanvasRenderingContext2D, opts: BoardRenderOptions): void {
   const { wave } = opts;
   const { columns, rows } = getWaveDimensions(wave);
@@ -225,87 +386,46 @@ export function renderBoard(ctx: CanvasRenderingContext2D, opts: BoardRenderOpti
   const boardW = columns * CELL_SIZE;
   const boardH = rows * CELL_SIZE;
 
-  // 1. Board outer tray with subtle ambient drop shadow & top-lit bevel
+  // 1. Grass around and under the board
   ctx.save();
   ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
   ctx.shadowBlur = 22;
   ctx.shadowOffsetY = 8;
-  roundRect(ctx, BOARD_PAD - 10, BOARD_PAD - 10, boardW + 20, boardH + 20, 16);
-  const trayGrad = ctx.createLinearGradient(0, BOARD_PAD - 10, 0, BOARD_PAD + boardH + 10);
-  trayGrad.addColorStop(0, '#191D28');
-  trayGrad.addColorStop(1, '#11141C');
-  ctx.fillStyle = trayGrad;
-  ctx.fill();
+  drawGrass(ctx, BOARD_PAD - 10, BOARD_PAD - 10, boardW + 20, boardH + 20, 16);
   ctx.restore();
-
-  roundRect(ctx, BOARD_PAD - 10, BOARD_PAD - 10, boardW + 20, boardH + 20, 16);
-  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
 
   // Bottom queue/dock indicator bar below row 0
   ctx.save();
   const barY = BOARD_PAD + boardH + 14;
-  const dockText =
-    boardW >= 320
-      ? '▼  ROW 0 — HÀNG CHỜ & BẾN XE BUÝT (QUEUE / DOCKS)  ▼'
-      : boardW >= 200
-        ? '▼  ROW 0 — HÀNG CHỜ & BẾN XE  ▼'
-        : '▼ ROW 0 — BẾN XE ▼';
-  ctx.font = '700 9.5px -apple-system, Inter, system-ui, sans-serif';
-  const measuredW = ctx.measureText(dockText).width + 20;
-  const pillW = Math.max(boardW, measuredW);
-  const pillX = BOARD_PAD + (boardW - pillW) / 2;
-  const barGrad = ctx.createLinearGradient(pillX, barY, pillX + pillW, barY);
-  barGrad.addColorStop(0, 'rgba(10, 132, 255, 0.14)');
-  barGrad.addColorStop(0.5, 'rgba(10, 132, 255, 0.28)');
-  barGrad.addColorStop(1, 'rgba(10, 132, 255, 0.14)');
-  ctx.fillStyle = barGrad;
-  roundRect(ctx, pillX, barY, pillW, 18, 9);
+  const dockText = boardW >= 200 ? '▼  HÀNG CHỜ & BẾN XE  ▼' : '▼ BẾN XE ▼';
+  ctx.font = '700 11px -apple-system, Inter, system-ui, sans-serif';
+  const pillW = Math.max(boardW, ctx.measureText(dockText).width + 20);
+  roundRect(ctx, BOARD_PAD + (boardW - pillW) / 2, barY, pillW, 20, 10);
+  ctx.fillStyle = 'rgba(10, 132, 255, 0.24)';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(10, 132, 255, 0.35)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  ctx.fillStyle = '#8BC7FF';
+  ctx.fillStyle = '#A9D5FF';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(dockText, BOARD_PAD + boardW / 2, barY + 9);
+  ctx.fillText(dockText, BOARD_PAD + boardW / 2, barY + 10.5);
   ctx.restore();
 
-  // 2. Grid cells (Empty & Wall)
+  // 2. Sand floor, or grass on Wall cells
+  const isWall = (x: number, y: number) =>
+    x < 0 || y < 0 || x >= columns || y >= rows ||
+    getMechanicObject(wave.DataMapTanks[y].Values[x]) === MechanicObject.Wall;
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < columns; x++) {
-      const v = wave.DataMapTanks[y].Values[x];
-      const m = getMechanicObject(v);
       const { px, py } = dataToScreen(x, y, rows);
-
-      if (m === MechanicObject.Wall) {
-        roundRect(ctx, px + 1.5, py + 1.5, CELL_SIZE - 3, CELL_SIZE - 3, 6);
-        ctx.fillStyle = '#0B0D13';
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(255,255,255,0.04)';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        // subtle hatch
-        ctx.save();
-        ctx.strokeStyle = 'rgba(255,255,255,0.04)';
-        ctx.beginPath();
-        ctx.moveTo(px + 10, py + CELL_SIZE - 10);
-        ctx.lineTo(px + CELL_SIZE - 10, py + 10);
-        ctx.stroke();
-        ctx.restore();
+      if (isWall(x, y)) {
+        drawGrassTuft(ctx, px, py, x, y);
       } else {
-        roundRect(ctx, px + 1.5, py + 1.5, CELL_SIZE - 3, CELL_SIZE - 3, 6);
-        ctx.fillStyle = (x + y) % 2 === 0 ? '#1A1D27' : '#1E222E';
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(255,255,255,0.05)';
-        ctx.lineWidth = 1;
-        ctx.stroke();
+        const [up, down, left, right] = [isWall(x, y + 1), isWall(x, y - 1), isWall(x - 1, y), isWall(x + 1, y)];
+        const r = 14;
+        drawFloor(ctx, px, py, (x + y) % 2 === 0, [up && left ? r : 0, up && right ? r : 0, down && right ? r : 0, down && left ? r : 0]);
       }
-
       if (opts.showCoords) {
-        ctx.fillStyle = 'rgba(255,255,255,0.22)';
-        ctx.font = '500 9px monospace';
+        ctx.fillStyle = 'rgba(70, 45, 20, 0.6)';
+        ctx.font = '600 9px monospace';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'top';
         ctx.fillText(`${x},${y}`, px + 4, py + 3);
@@ -313,328 +433,127 @@ export function renderBoard(ctx: CanvasRenderingContext2D, opts: BoardRenderOpti
     }
   }
 
-  // Axis labels along left (Y) and bottom (X)
+  // Axis labels along left (Y) and top (X)
   ctx.save();
-  ctx.fillStyle = '#6E7689';
-  ctx.font = '600 10px monospace';
+  ctx.fillStyle = '#8D95A8';
+  ctx.font = '600 11px monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (let x = 0; x < columns; x++) {
-    ctx.fillText(String(x), BOARD_PAD + x * CELL_SIZE + CELL_SIZE / 2, BOARD_PAD - 18);
+    ctx.fillText(String(x), BOARD_PAD + x * CELL_SIZE + CELL_SIZE / 2, BOARD_PAD - 19);
   }
   for (let y = 0; y < rows; y++) {
     const { py } = dataToScreen(0, y, rows);
-    ctx.fillText(String(y), BOARD_PAD - 19, py + CELL_SIZE / 2);
+    ctx.fillText(String(y), BOARD_PAD - 20, py + CELL_SIZE / 2);
   }
   ctx.restore();
 
-  // 3. Floor overlays under blocks: Elevators, OneWays, Gates
+  // 3. Floor objects under blocks: Elevators, OneWays, Gate pads
+  const occupied = new Set<string>();
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < columns; x++) {
+      const info = convertDataBlockInfo(wave.DataMapTanks[y].Values[x]);
+      if (!info || info.HasUnknownShape) continue;
+      for (const c of getBlockCells(x, y, info.BlockType, info.Direction)) occupied.add(`${c.x},${c.y}`);
+    }
+  }
   if (opts.showOverlays) {
     for (const e of wave.DataObjectElevators) {
-      const topLeft = dataToScreen(e.Position.X, e.Position.Y + e.Arena.Y - 1, rows);
-      const w = e.Arena.X * CELL_SIZE;
-      const h = e.Arena.Y * CELL_SIZE;
-      const isSel = opts.selectedElevatorId === e.ID;
-      ctx.save();
-      roundRect(ctx, topLeft.px + 2, topLeft.py + 2, w - 4, h - 4, 8);
-      ctx.fillStyle = 'rgba(20, 217, 180, 0.14)';
-      ctx.fill();
-      ctx.setLineDash([5, 3]);
-      ctx.strokeStyle = isSel ? '#FFFFFF' : '#14D9B4';
-      ctx.lineWidth = isSel ? 2.5 : 1.8;
-      ctx.stroke();
-      ctx.setLineDash([]);
-      const maxLayer = e.ListObjects.reduce((acc, o) => Math.max(acc, o.Order), -1) + 1;
-      drawBadge(
-        ctx,
-        topLeft.px + w / 2,
-        topLeft.py + 12,
-        `EL#${e.ID} (${e.ListObjects.length}/${maxLayer}L${e.HidePreview ? ' ?' : ''})`,
-        'rgba(10, 48, 44, 0.92)',
-        '#5CEFD4',
-        9,
-      );
-      ctx.restore();
+      const { px, py } = dataToScreen(e.Position.X, e.Position.Y + e.Arena.Y - 1, rows);
+      let hasBlock = false;
+      for (let dy = 0; dy < e.Arena.Y; dy++) {
+        for (let dx = 0; dx < e.Arena.X; dx++) hasBlock ||= occupied.has(`${e.Position.X + dx},${e.Position.Y + dy}`);
+      }
+      drawElevator(ctx, px, py, e.Arena.X * CELL_SIZE, e.Arena.Y * CELL_SIZE, hasBlock, opts.selectedElevatorId === e.ID);
     }
-
-    for (const g of wave.DataObjectGates) {
-      const { px, py } = dataToScreen(g.Position.X, g.Position.Y, rows);
-      const hex = getColorHex(g.IDColor);
-      ctx.save();
-      roundRect(ctx, px + 4, py + 4, CELL_SIZE - 8, CELL_SIZE - 8, 7);
-      ctx.strokeStyle = hex;
-      ctx.lineWidth = 3;
-      ctx.stroke();
-      drawBadge(ctx, px + CELL_SIZE / 2, py + CELL_SIZE - 11, `G#${g.IDColor}`, hex, getContrastText(hex), 9);
-      ctx.restore();
-    }
-
     for (const a of wave.DataObjectOneWays) {
       const { px, py } = dataToScreen(a.Position.X, a.Position.Y, rows);
-      drawDirectionArrow(ctx, px + CELL_SIZE / 2, py + CELL_SIZE / 2, a.Direction, 14, 'rgba(255, 214, 10, 0.72)');
+      drawOneWay(ctx, px, py, a.Direction);
+    }
+    for (const g of wave.DataObjectGates) {
+      const { px, py } = dataToScreen(g.Position.X, g.Position.Y, rows);
+      drawGatePad(ctx, px, py, g.IDColor);
     }
   }
 
-  // Queue colors of SpawnPipes & Pipes by ID for quick badge counts
-  const queueColors = (p: { ListObjects: ReadonlyArray<{ Id: bigint }> }) =>
-    p.ListObjects.map((o) => convertDataItem(o.Id)).filter((it) => it.valid).map((it) => it.idColor);
-  const spawnPipeQueues = new Map(wave.DataObjectSpawnPipes.map((p) => [p.ID, queueColors(p)]));
-  const pipeQueues = new Map(wave.DataObjectPipes.map((p) => [p.ID, queueColors(p)]));
+  const queueItems = (p: { ListObjects: ReadonlyArray<{ Id: bigint }> } | undefined) =>
+    (p?.ListObjects ?? [])
+      .map((o) => convertDataItem(o.Id))
+      .filter((it) => it.valid)
+      .map((it) => ({ colorId: it.idColor, cells: getBlockCells(0, 0, it.blockType, it.direction).length }));
+  const spawnPipes = new Map(wave.DataObjectSpawnPipes.map((p) => [p.ID, p]));
+  const pipes = new Map(wave.DataObjectPipes.map((p) => [p.ID, p]));
 
-  // Track centers & info for Connection planks, Key-Lock links & Move Path Overlay
+  // Track centers & info for clips, Key-Lock links & Move Path Overlay
   const blockCenters = new Map<number, { cx: number; cy: number }>();
   const blockInfos = new Map<number, { originX: number; originY: number; info: DataBlockInfo }>();
   const keyBlockCenters: Array<{ keyId: number; cx: number; cy: number }> = [];
   const lockCenters: Array<{ keyId: number; cx: number; cy: number }> = [];
 
-  // 4. Obstacles & Spawners & Blocks
-  for (let y = 0; y < rows; y++) {
+  // 4. Obstacles, spawners & blocks, top row first so lower ones overlap like in the game
+  for (let y = rows - 1; y >= 0; y--) {
     for (let x = 0; x < columns; x++) {
       const v = wave.DataMapTanks[y].Values[x];
       const m = getMechanicObject(v);
       const { px, py } = dataToScreen(x, y, rows);
 
       if (m === MechanicObject.StaticRock) {
-        roundRect(ctx, px + 4, py + 4, CELL_SIZE - 8, CELL_SIZE - 8, 9);
-        ctx.fillStyle = ART_COLORS.ROCK;
-        ctx.fill();
-        ctx.strokeStyle = '#6E778C';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        drawBadge(ctx, px + CELL_SIZE / 2, py + CELL_SIZE / 2, 'StaticRock', '#2D3240', '#D0D6E4', 8);
+        drawRock(ctx, px, py);
         continue;
       }
-
       if (m === MechanicObject.Lock) {
         const keyId = convertDataLock(v);
         lockCenters.push({ keyId, cx: px + CELL_SIZE / 2, cy: py + CELL_SIZE / 2 });
-        roundRect(ctx, px + 4, py + 4, CELL_SIZE - 8, CELL_SIZE - 8, 9);
-        ctx.fillStyle = '#3B3022';
-        ctx.fill();
-        ctx.strokeStyle = '#FFD60A';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        drawBadge(ctx, px + CELL_SIZE / 2, py + CELL_SIZE / 2, `🔒K${keyId}`, '#241C12', '#FFD60A', 11);
+        drawLockCell(ctx, px, py, keyId);
         continue;
       }
-
       if (m === MechanicObject.BrickWall) {
-        const hp = convertDataBrickWall(v);
-        roundRect(ctx, px + 4, py + 4, CELL_SIZE - 8, CELL_SIZE - 8, 8);
-        ctx.fillStyle = ART_COLORS.BRICK;
-        ctx.fill();
-        ctx.strokeStyle = '#E08164';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        drawBadge(ctx, px + CELL_SIZE / 2, py + CELL_SIZE / 2, `🧱${hp}`, '#4A1F14', '#FFE5DC', 11);
+        drawBrickWall(ctx, px, py, convertDataBrickWall(v));
         continue;
       }
-
       if (m === MechanicObject.SpawnPipe) {
-        const pid = convertDataSpawnPipe(v);
-        const q = spawnPipeQueues.get(pid) ?? [];
-        roundRect(ctx, px + 4, py + 4, CELL_SIZE - 8, CELL_SIZE - 8, 12);
-        ctx.fillStyle = '#2B3345';
-        ctx.fill();
-        ctx.strokeStyle = '#8BA7EF';
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
-        if (q.length > 0) {
-          ctx.beginPath();
-          ctx.arc(px + CELL_SIZE / 2, py + CELL_SIZE / 2 - 6, 10, 0, Math.PI * 2);
-          ctx.fillStyle = getColorHex(q[0]);
-          ctx.fill();
-          ctx.strokeStyle = '#FFFFFF';
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-        }
-        drawBadge(ctx, px + CELL_SIZE / 2, py + CELL_SIZE - 13, `SP#${pid} (${q.length})`, '#171C28', '#C6D4F8', 9);
+        drawSpawnPipe(ctx, px, py, queueItems(spawnPipes.get(convertDataSpawnPipe(v))).map((it) => it.colorId));
         continue;
       }
-
       if (m === MechanicObject.GlassPipe || m === MechanicObject.Pipe) {
-        const { id: did, direction } = convertDataPipe(v);
-        const isHidden = m === MechanicObject.Pipe;
-        const q = pipeQueues.get(did) ?? [];
-        roundRect(ctx, px + 4, py + 4, CELL_SIZE - 8, CELL_SIZE - 8, 9);
-        ctx.fillStyle = isHidden ? '#2C243D' : '#233143';
-        ctx.fill();
-        ctx.strokeStyle = isHidden ? '#C79BF2' : '#50B5FF';
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
-        const arrowColor = !isHidden && q.length > 0 ? getColorHex(q[0]) : '#E5E9F0';
-        drawDirectionArrow(ctx, px + CELL_SIZE / 2, py + CELL_SIZE / 2 - 4, direction, 12, arrowColor);
-        drawBadge(
-          ctx,
-          px + CELL_SIZE / 2,
-          py + CELL_SIZE - 12,
-          `${isHidden ? 'P' : 'GP'}#${did} (${q.length})`,
-          '#111622',
-          isHidden ? '#E4C8FF' : '#9FD7FF',
-          9,
-        );
+        const { id, direction } = convertDataPipe(v);
+        drawBlockPipe(ctx, px, py, direction, m === MechanicObject.GlassPipe, queueItems(pipes.get(id)));
         continue;
       }
 
       const info = convertDataBlockInfo(v);
       if (!info || info.HasUnknownShape) continue;
 
-      const cells = getBlockCells(x, y, info.BlockType, info.Direction);
-      const cellSet = new Set(cells.map((c) => `${c.x},${c.y}`));
-      const isMultiSelected = opts.selectedBlockIds?.includes(info.ID) ?? false;
-      const isHighlightedColor =
-        opts.highlightColorId !== null &&
-        opts.highlightColorId !== undefined &&
-        (info.IDColor === opts.highlightColorId || info.InnerColor === opts.highlightColorId);
-      const isHintBlock = opts.highlightBlockIds?.has(info.ID) ?? false;
-
-      const coreType = getCoreType(info);
-      const fillHex =
-        coreType === MechanicObject.Stone
-          ? '#6E7585'
-          : coreType === MechanicObject.Hidden
-            ? ART_COLORS.MYSTERY
-            : getColorHex(info.IDColor);
-      const shadowHex =
-        coreType === MechanicObject.Stone
-          ? '#414652'
-          : coreType === MechanicObject.Hidden
-            ? '#383E4C'
-            : getShadowColorHex(info.IDColor);
-
-      // Compute centroid in screen coords
-      let sumX = 0;
-      let sumY = 0;
-
-      // Precompute cell geometry for seamless multi-pass contiguous polyomino rendering (ZERO inner corner notches!)
-      const inset = 4;
-      const cornerR = 10;
-      const cellGeoms = cells.map((c) => {
-        const { px: cx, py: cy } = dataToScreen(c.x, c.y, rows);
-        sumX += cx + CELL_SIZE / 2;
-        sumY += cy + CELL_SIZE / 2;
-        const hasTop = cellSet.has(`${c.x},${c.y + 1}`);
-        const hasBottom = cellSet.has(`${c.x},${c.y - 1}`);
-        const hasLeft = cellSet.has(`${c.x - 1},${c.y}`);
-        const hasRight = cellSet.has(`${c.x + 1},${c.y}`);
-        const rx = cx + (hasLeft ? 0 : inset);
-        const ry = cy + (hasTop ? 0 : inset);
-        // Overlap +0.6px on connected right/bottom edges to eliminate HiDPI subpixel cracks
-        const rw = CELL_SIZE - (hasLeft ? 0 : inset) - (hasRight ? -0.6 : inset);
-        const rh = CELL_SIZE - (hasTop ? 0 : inset) - (hasBottom ? -0.6 : inset);
-        const rTL = !hasTop && !hasLeft ? cornerR : 0;
-        const rTR = !hasTop && !hasRight ? cornerR : 0;
-        const rBR = !hasBottom && !hasRight ? cornerR : 0;
-        const rBL = !hasBottom && !hasLeft ? cornerR : 0;
-        return { c, cx, cy, rx, ry, rw, rh, hasTop, hasBottom, hasLeft, hasRight, rTL, rTR, rBR, rBL };
-      });
-
-      // Pass 1: Unified 2.5D bottom shadow (drawn across whole silhouette BEFORE fill so no shadow cuts through vertical seams)
-      ctx.fillStyle = shadowHex;
-      for (const g of cellGeoms) {
-        roundRectPerCorner(ctx, g.rx, g.ry + 3.5, g.rw, g.rh, g.rTL, g.rTR, g.rBR, g.rBL);
-        ctx.fill();
-      }
-
-      // Pass 2: Seamless main jelly fill
-      ctx.fillStyle = fillHex;
-      for (const g of cellGeoms) {
-        roundRectPerCorner(ctx, g.rx, g.ry, g.rw, g.rh - (g.hasBottom ? 0 : 1.5), g.rTL, g.rTR, g.rBR, g.rBL);
-        ctx.fill();
-      }
-
-      // Pass 3: Subtle top specular sheen ONLY on exterior top edges
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.20)';
-      for (const g of cellGeoms) {
-        if (!g.hasTop) {
-          const sx = g.rx + (g.hasLeft ? 0 : 6);
-          const sw = g.rw - (g.hasLeft ? 0 : 6) - (g.hasRight ? 0 : 6);
-          roundRect(ctx, sx, g.ry + 2.5, Math.max(4, sw), 4.5, 2.5);
-          ctx.fill();
-        }
-      }
-
-      // Pass 4: Seamless TwoLayer inner color (merges cleanly across multi-cell TwoLayer blocks!)
-      if ((coreType === MechanicObject.TwoLayer || coreType === MechanicObject.KeyTwoLayer) && info.InnerColor > 0) {
-        const innerInset = 13;
-        const innerR = 6;
-        ctx.fillStyle = getColorHex(info.InnerColor);
-        for (const g of cellGeoms) {
-          const ix = g.cx + (g.hasLeft ? 0 : innerInset);
-          const iy = g.cy + (g.hasTop ? 0 : innerInset);
-          const iw = CELL_SIZE - (g.hasLeft ? 0 : innerInset) - (g.hasRight ? -0.6 : innerInset);
-          const ih = CELL_SIZE - (g.hasTop ? 0 : innerInset) - (g.hasBottom ? -0.6 : innerInset);
-          roundRectPerCorner(
-            ctx,
-            ix,
-            iy,
-            iw,
-            ih,
-            !g.hasTop && !g.hasLeft ? innerR : 0,
-            !g.hasTop && !g.hasRight ? innerR : 0,
-            !g.hasBottom && !g.hasRight ? innerR : 0,
-            !g.hasBottom && !g.hasLeft ? innerR : 0,
-          );
-          ctx.fill();
-        }
-        ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
-        ctx.lineWidth = 1.5;
-        for (const g of cellGeoms) {
-          const ix = g.cx + (g.hasLeft ? 0 : innerInset);
-          const iy = g.cy + (g.hasTop ? 0 : innerInset);
-          const iw = CELL_SIZE - (g.hasLeft ? 0 : innerInset) - (g.hasRight ? 0 : innerInset);
-          const ih = CELL_SIZE - (g.hasTop ? 0 : innerInset) - (g.hasBottom ? 0 : innerInset);
-          strokeCellOuterEdges(ctx, ix, iy, iw, ih, g.hasTop, g.hasRight, g.hasBottom, g.hasLeft, innerR);
-        }
-      }
-
-      // Pass 5: Seamless Ice frost fill + outer perimeter stroke
-      if (info.Type === MechanicObject.Ice) {
-        ctx.fillStyle = 'rgba(188, 239, 255, 0.42)';
-        for (const g of cellGeoms) {
-          roundRectPerCorner(ctx, g.rx, g.ry, g.rw, g.rh, g.rTL, g.rTR, g.rBR, g.rBL);
-          ctx.fill();
-        }
-        ctx.strokeStyle = '#BCEFFF';
-        ctx.lineWidth = 2.2;
-        for (const g of cellGeoms) {
-          const ow = CELL_SIZE - (g.hasLeft ? 0 : inset) - (g.hasRight ? 0 : inset);
-          const oh = CELL_SIZE - (g.hasTop ? 0 : inset) - (g.hasBottom ? 0 : inset);
-          strokeCellOuterEdges(ctx, g.rx, g.ry, ow, oh, g.hasTop, g.hasRight, g.hasBottom, g.hasLeft, cornerR);
-        }
-      }
-
-      // Pass 6: Crisp exterior perimeter outline (makes every polyomino unmistakably distinct from neighbors!)
-      ctx.strokeStyle =
-        isHintBlock
-          ? '#30D158'
-          : isMultiSelected
-            ? '#0A84FF'
-            : isHighlightedColor
-              ? '#FFFFFF'
-              : coreType === MechanicObject.Crate
-                ? getColorHex(info.CrateColor)
-                : 'rgba(0, 0, 0, 0.42)';
-      ctx.lineWidth = isHintBlock ? 3.5 : isMultiSelected || isHighlightedColor ? 2.8 : coreType === MechanicObject.Crate ? 3.5 : 1.5;
-      for (const g of cellGeoms) {
-        const ow = CELL_SIZE - (g.hasLeft ? 0 : inset) - (g.hasRight ? 0 : inset);
-        const oh = CELL_SIZE - (g.hasTop ? 0 : inset) - (g.hasBottom ? 0 : inset) - (g.hasBottom ? 0 : 1.5);
-        strokeCellOuterEdges(ctx, g.rx, g.ry, ow, oh, g.hasTop, g.hasRight, g.hasBottom, g.hasLeft, cornerR);
-      }
-
-      const centerX = sumX / cells.length;
-      const centerY = sumY / cells.length;
+      const geoms = cellGeoms(getBlockCells(x, y, info.BlockType, info.Direction), (cx, cy) => dataToScreen(cx, cy, rows));
+      const centerX = geoms.reduce((sum, g) => sum + g.x, 0) / geoms.length + CELL_SIZE / 2;
+      const centerY = geoms.reduce((sum, g) => sum + g.y, 0) / geoms.length + CELL_SIZE / 2;
       blockCenters.set(info.ID, { cx: centerX, cy: centerY });
       blockInfos.set(info.ID, { originX: x, originY: y, info });
+      if (info.KeyId > 0) keyBlockCenters.push({ keyId: info.KeyId, cx: centerX, cy: centerY });
+      if (info.Type === MechanicObject.ChainLock) lockCenters.push({ keyId: info.ChainKeyId, cx: centerX, cy: centerY });
 
-      if (info.KeyId > 0) {
-        keyBlockCenters.push({ keyId: info.KeyId, cx: centerX, cy: centerY });
+      if (opts.highlightBlockIds?.has(info.ID)) drawBlockHalo(ctx, geoms, '#1FB84A');
+      else if (opts.selectedBlockIds?.includes(info.ID)) drawBlockHalo(ctx, geoms, '#0A84FF');
+
+      const hl = opts.highlightColorId;
+      ctx.save();
+      if (hl != null && info.IDColor !== hl && info.InnerColor !== hl) ctx.globalAlpha = 0.25;
+      drawBlock(ctx, info, geoms);
+      ctx.restore();
+
+      if (opts.showIds) {
+        ctx.save();
+        ctx.font = '700 9px monospace';
+        ctx.fillStyle = 'rgba(0,0,0,0.6)';
+        roundRect(ctx, px + 5, py + CELL_SIZE - 17, 18, 12, 3);
+        ctx.fill();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(info.ID), px + 14, py + CELL_SIZE - 10.5);
+        ctx.restore();
       }
 
-      // Draw mechanic badge(s) at block centroid
-      drawBlockMechanicBadges(ctx, info, centerX, centerY, x, y, rows, opts.showIds);
-
-      // Draw Solution Guide step numbers if present
       const steps = opts.stepBadges?.get(info.ID);
       if (steps && steps.length > 0) {
         drawBadge(ctx, centerX, centerY - 16, `#${steps.join(',')}`, '#30D158', '#061A0B', 11);
@@ -642,79 +561,42 @@ export function renderBoard(ctx: CanvasRenderingContext2D, opts: BoardRenderOpti
     }
   }
 
-  // 5. MegaCrates (2×2 mega crates)
-  for (const b of wave.DataObjectMegaCrates) {
-    const topLeft = dataToScreen(b.Position.X, b.Position.Y + b.Arena.Y - 1, rows);
-    const w = b.Arena.X * CELL_SIZE;
-    const h = b.Arena.Y * CELL_SIZE;
-    const isSel = opts.selectedMegaCrateId === b.ID;
-    roundRect(ctx, topLeft.px + 4, topLeft.py + 4, w - 8, h - 8, 12);
-    ctx.fillStyle = ART_COLORS.BIG_BOX;
-    ctx.fill();
-    ctx.strokeStyle = isSel ? '#FFFFFF' : '#7A4C1E';
-    ctx.lineWidth = isSel ? 3 : 2.5;
-    ctx.stroke();
-    // Cross planks
-    ctx.strokeStyle = 'rgba(0,0,0,0.22)';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(topLeft.px + 12, topLeft.py + 12);
-    ctx.lineTo(topLeft.px + w - 12, topLeft.py + h - 12);
-    ctx.moveTo(topLeft.px + w - 12, topLeft.py + 12);
-    ctx.lineTo(topLeft.px + 12, topLeft.py + h - 12);
-    ctx.stroke();
-    drawBadge(ctx, topLeft.px + w / 2, topLeft.py + h / 2, `MegaCrate#${b.ID} x${b.Count}`, '#3A230C', '#FFE6C4', 12);
-  }
-
-  // 5b. Curtains (DataObjectCurtains — translucent purple veil over covered area)
-  if (opts.showOverlays && wave.DataObjectCurtains.length > 0) {
-    for (const c of wave.DataObjectCurtains) {
-      const topLeft = dataToScreen(c.Position.X, c.Position.Y + c.Arena.Y - 1, rows);
-      const w = c.Arena.X * CELL_SIZE;
-      const h = c.Arena.Y * CELL_SIZE;
-      ctx.save();
-      roundRect(ctx, topLeft.px + 2, topLeft.py + 2, w - 4, h - 4, 10);
-      ctx.fillStyle = 'rgba(130, 70, 220, 0.36)';
-      ctx.fill();
-      ctx.strokeStyle = '#C79BF2';
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
-      drawBadge(ctx, topLeft.px + w / 2, topLeft.py + 14, `CURTAIN#${c.ID} S:${c.RequireScore}`, '#2A144D', '#E8D5FF', 10);
-      ctx.restore();
+  // 5. Things standing over the blocks: clips, gate frames, elevator contents, mega crates, curtains
+  if (opts.showOverlays) {
+    for (const conn of wave.DataConnections) drawConnection(ctx, conn.ListIDObjects, blockInfos, rows);
+    for (const g of wave.DataObjectGates) {
+      const { px, py } = dataToScreen(g.Position.X, g.Position.Y, rows);
+      drawGateFrame(ctx, px, py, g.IDColor);
+    }
+    for (const e of wave.DataObjectElevators) {
+      const { px, py } = dataToScreen(e.Position.X, e.Position.Y + e.Arena.Y - 1, rows);
+      const floors: number[][] = [];
+      for (const o of e.ListObjects) (floors[o.Order] ??= []).push(convertDataBlockInfo(o.Id)?.IDColor ?? 0);
+      drawElevatorQueue(ctx, px, py, e.Arena.X * CELL_SIZE, floors.filter(Boolean));
     }
   }
-
-  // 6. Connections (wooden planks linking blocks)
+  for (const b of wave.DataObjectMegaCrates) {
+    const { px, py } = dataToScreen(b.Position.X, b.Position.Y + b.Arena.Y - 1, rows);
+    drawMegaCrate(ctx, px, py, b.Arena.X * CELL_SIZE, b.Arena.Y * CELL_SIZE, b.Count, opts.selectedMegaCrateId === b.ID);
+  }
   if (opts.showOverlays) {
-    for (const conn of wave.DataConnections) {
-      const pts = conn.ListIDObjects.map((id) => blockCenters.get(id)).filter(
-        (p): p is { cx: number; cy: number } => Boolean(p),
-      );
-      if (pts.length < 2) continue;
-      ctx.save();
-      ctx.strokeStyle = '#E5B26E';
-      ctx.lineWidth = 5;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(pts[0].cx, pts[0].cy);
-      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].cx, pts[i].cy);
-      ctx.stroke();
-      ctx.strokeStyle = '#5C3A14';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.restore();
+    for (const c of wave.DataObjectCurtains) {
+      const { px, py } = dataToScreen(c.Position.X, c.Position.Y + c.Arena.Y - 1, rows);
+      drawCurtain(ctx, px, py, c.Arena.X * CELL_SIZE, c.Arena.Y * CELL_SIZE, c.RequireScore, false);
     }
   }
 
   // 7. Key ↔ Lock visual links
-  if (opts.showKeyLinks && keyBlockCenters.length > 0 && lockCenters.length > 0) {
+  if (opts.showKeyLinks) {
     ctx.save();
-    ctx.setLineDash([4, 4]);
-    ctx.strokeStyle = 'rgba(255, 214, 10, 0.75)';
-    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
     for (const k of keyBlockCenters) {
       for (const l of lockCenters) {
-        if (k.keyId === l.keyId) {
+        if (k.keyId !== l.keyId) continue;
+        for (const [color, width] of [['rgba(42,33,64,0.8)', 5], ['#FFD60A', 2.4]] as const) {
+          ctx.setLineDash([6, 7]);
+          ctx.strokeStyle = color;
+          ctx.lineWidth = width;
           ctx.beginPath();
           ctx.moveTo(k.cx, k.cy);
           ctx.lineTo(l.cx, l.cy);
@@ -942,83 +824,6 @@ export function renderBoard(ctx: CanvasRenderingContext2D, opts: BoardRenderOpti
       );
       ctx.restore();
     }
-  }
-}
-
-function drawBlockMechanicBadges(
-  ctx: CanvasRenderingContext2D,
-  info: DataBlockInfo,
-  cx: number,
-  cy: number,
-  originX: number,
-  originY: number,
-  rows: number,
-  showIds: boolean,
-): void {
-  const badges: Array<{ text: string; bg: string; fg: string }> = [];
-
-  if (info.Type === MechanicObject.Ice) {
-    badges.push({ text: `❄${info.Ice}`, bg: '#0E4863', fg: '#D4F5FF' });
-  }
-  if (info.Type === MechanicObject.ChainLock) {
-    badges.push({ text: `⛓K${info.ChainKeyId}×${info.ChainKeyCount}`, bg: '#2C223D', fg: '#E4C8FF' });
-  }
-  const eff = getCoreType(info);
-  if (eff === MechanicObject.Stone) {
-    badges.push({ text: 'STONE', bg: '#2A2E38', fg: '#DCE1EB' });
-  }
-  if (eff === MechanicObject.KeyBlock || eff === MechanicObject.KeyTwoLayer) {
-    badges.push({ text: `🔑${info.KeyId}`, bg: '#3B2D08', fg: '#FFD60A' });
-  }
-  if (eff === MechanicObject.AxisBlock) {
-    badges.push({ text: info.Axis === BlockAxis.Vertical ? '↕' : '↔', bg: '#1A202E', fg: '#FFFFFF' });
-  }
-  if (eff === MechanicObject.Hidden) {
-    badges.push({ text: `?${info.Hidden}`, bg: '#1D2230', fg: '#E2E8F0' });
-    // Small true-color corner dot for level designer visibility
-    const { px, py } = dataToScreen(originX, originY, rows);
-    ctx.beginPath();
-    ctx.arc(px + CELL_SIZE - 12, py + 12, 5.5, 0, Math.PI * 2);
-    ctx.fillStyle = getColorHex(info.IDColor);
-    ctx.fill();
-    ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-  }
-  if (eff === MechanicObject.QueueKey) {
-    badges.push({ text: 'Q🔑', bg: '#193728', fg: '#62F59A' });
-  }
-  if (eff === MechanicObject.Bomb) {
-    badges.push({ text: `💣${info.Bomb}`, bg: '#4C1111', fg: '#FF857D' });
-  }
-  if (eff === MechanicObject.ColorLock) {
-    const hex = getColorHex(info.LockColor);
-    badges.push({ text: `🔒#${info.LockColor}`, bg: hex, fg: getContrastText(hex) });
-  }
-  if (eff === MechanicObject.Crate) {
-    const hex = getColorHex(info.CrateColor);
-    badges.push({ text: `📦#${info.CrateColor}`, bg: hex, fg: getContrastText(hex) });
-  }
-
-  if (badges.length > 0) {
-    const startY = cy - ((badges.length - 1) * 15) / 2;
-    badges.forEach((b, idx) => {
-      drawBadge(ctx, cx, startY + idx * 16, b.text, b.bg, b.fg, 10);
-    });
-  }
-
-  if (showIds) {
-    const { px, py } = dataToScreen(originX, originY, rows);
-    ctx.save();
-    ctx.font = '700 9px monospace';
-    ctx.fillStyle = 'rgba(0,0,0,0.55)';
-    roundRect(ctx, px + 5, py + CELL_SIZE - 16, 20, 12, 3);
-    ctx.fill();
-    ctx.fillStyle = '#FFFFFF';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(String(info.ID), px + 15, py + CELL_SIZE - 10);
-    ctx.restore();
   }
 }
 

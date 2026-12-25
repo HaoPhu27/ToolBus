@@ -4,6 +4,12 @@ Tất cả thay đổi đáng chú ý của **BusPop Level Studio** được ghi
 
 ## [Unreleased] — 2026-12-24
 
+### Hình mechanic giống game, hàng xe to và kéo thả được
+- Vẽ lại toàn bộ mechanic theo prefab / material của game (`mechanicArt.ts`); bàn chơi, bảng chọn, Playtest và Solver dùng chung một bộ hình.
+- Giá trị game giấu đi vẫn hiện nhỏ cho người xếp level: màu thật của khối ẩn / khối trong thùng, hàng đợi trong ống, số tầng thang máy, `KeyId`.
+- Hàng xe nằm hết chiều ngang: kéo thả (hoặc phím ← →) để đổi thứ tự, đánh dấu 2 xe đang ở bến, xem ghế, khách ngồi sẵn và xe nhiều màu.
+- Bấm số khách một màu thì làm mờ các khối màu khác.
+
 ### Bản web trên GitHub Pages
 - Thêm `npm run build:web`: chạy không cần dev server, đọc/ghi thư mục level qua Chrome/Edge và tự nhớ thư mục + level đang mở cho lần sau.
 - Nút **Mở lại thư mục** khi trình duyệt cần xác nhận lại quyền.

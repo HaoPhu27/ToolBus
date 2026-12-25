@@ -64,10 +64,11 @@ export const App: React.FC = () => {
         <ToolPalette />
         <div className="flex min-w-0 flex-1 flex-col gap-2.5 overflow-hidden">
           <BoardCanvas />
-          <BusQueueStrip />
         </div>
         <InspectorPanel />
       </main>
+
+      <BusQueueStrip />
 
       <ShortcutFooterBar />
       <ToastHost />

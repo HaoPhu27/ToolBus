@@ -58,6 +58,7 @@
   /* Studio Proportions */
   --topbar-h: 58px;
   --pathbar-h: 46px;
+  --busbar-h: 196px;
   --palette-w: 368px;
   --inspector-w: clamp(348px, 24vw, 404px);
 }

@@ -264,7 +264,7 @@ export const ToolPalette: React.FC = React.memo(() => {
                       }
                 }
               >
-                <MechanicIcon type={m.type} color={activeHex} className="h-10 w-10 shrink-0" />
+                <MechanicIcon type={m.type} colorId={brush.colorId} className="h-10 w-10 shrink-0" />
                 <span className="truncate text-[14px] font-semibold">{MechanicObject[m.type]}</span>
               </button>
             );
@@ -306,7 +306,7 @@ export const ToolPalette: React.FC = React.memo(() => {
                       }
                 }
               >
-                <MechanicIcon type={m.type} color={activeHex} className="h-10 w-10 shrink-0" />
+                <MechanicIcon type={m.type} colorId={brush.colorId} className="h-10 w-10 shrink-0" />
                 <span className="truncate text-[14px] font-semibold">{MechanicObject[m.type]}</span>
               </button>
             );
@@ -322,14 +322,13 @@ export const ToolPalette: React.FC = React.memo(() => {
         <div className="grid grid-cols-2 gap-1.5">
           {(
             [
-              { mode: 'elevator' as ToolMode, label: 'Elevator', icon: ArrowUpDown, desc: 'Kéo vẽ sàn thang máy (chỉnh các Order trong Inspector)' },
-              { mode: 'megacrate' as ToolMode, label: 'MegaCrate', icon: Package, desc: 'Đặt thùng lớn 2×2 (Count = số lần nổ kề để vỡ)' },
-              { mode: 'curtain' as ToolMode, label: 'Curtain', icon: PanelTopClose, desc: 'Kéo vẽ vùng rèm phủ (mở sau RequireScore cặp nổ)' },
-              { mode: 'oneway' as ToolMode, label: 'OneWay', icon: ArrowUpRight, desc: 'Đặt ô mũi tên 1 chiều' },
-              { mode: 'gate' as ToolMode, label: 'Gate', icon: DoorOpen, desc: 'Đặt cổng màu' },
+              { mode: 'elevator' as ToolMode, label: 'Elevator', icon: 'elevator' as const, desc: 'Kéo vẽ sàn thang máy (chỉnh các Order trong Inspector)' },
+              { mode: 'megacrate' as ToolMode, label: 'MegaCrate', icon: MechanicObject.MegaCrate, desc: 'Đặt thùng lớn 2×2 (Count = số lần nổ kề để vỡ)' },
+              { mode: 'curtain' as ToolMode, label: 'Curtain', icon: MechanicObject.Curtain, desc: 'Kéo vẽ vùng rèm phủ (mở sau RequireScore cặp nổ)' },
+              { mode: 'oneway' as ToolMode, label: 'OneWay', icon: 'oneway' as const, desc: 'Đặt ô mũi tên 1 chiều' },
+              { mode: 'gate' as ToolMode, label: 'Gate', icon: 'gate' as const, desc: 'Đặt cổng màu' },
             ] as const
           ).map((ov) => {
-            const Icon = ov.icon;
             const active = toolMode === ov.mode;
             return (
               <button
@@ -354,9 +353,7 @@ export const ToolPalette: React.FC = React.memo(() => {
                       }
                 }
               >
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white/8 text-[#66B2FF]">
-                  <Icon className="h-6 w-6" />
-                </span>
+                <MechanicIcon type={ov.icon} colorId={brush.colorId} className="h-10 w-10 shrink-0" />
                 <span className="truncate text-[14px] font-semibold">{ov.label}</span>
               </button>
             );

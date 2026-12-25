@@ -80,11 +80,12 @@ export const BoardCanvas: React.FC = React.memo(() => {
   const fitToBoard = useCallback(() => {
     const el = containerRef.current;
     if (!el || canvasLogicalW <= 0 || canvasLogicalH <= 0) return;
-    // Leave generous safe margins for top Balance Strip + 4-edge +Row/-Row/+Col/-Col pills + bottom HUD
-    const availW = Math.max(180, el.clientWidth - 224);
-    const availH = Math.max(180, el.clientHeight - 236);
-    const zoom = Math.max(0.42, Math.min(1.18, Math.min(availW / canvasLogicalW, availH / canvasLogicalH)));
-    setCamera({ zoom: Number(zoom.toFixed(2)), panX: 0, panY: 0 });
+    // The +/- Row and Col buttons scale with the board; the balance strip on top does not
+    const strip = 48;
+    const zoomW = (el.clientWidth - 16) / (canvasLogicalW + 200);
+    const zoomH = (el.clientHeight - strip - 8) / (canvasLogicalH + 96);
+    const zoom = Math.max(0.42, Math.min(1.5, zoomW, zoomH));
+    setCamera({ zoom: Math.floor(zoom * 100) / 100, panX: 0, panY: strip / 2 });
   }, [canvasLogicalW, canvasLogicalH, setCamera]);
 
   // Auto-fit cleanly whenever Level ID, grid dimensions, or container size change
