@@ -4,6 +4,9 @@ Tất cả thay đổi đáng chú ý của **BusPop Level Studio** được ghi
 
 ## [Unreleased] — 2026-12-24
 
+### Sửa số ghế ngay ở hàng xe
+- Bảng hàng xe có dòng **số ghế** cho xe đang chọn: nhập số, bấm − / +, hoặc bấm xe rồi gõ `2`–`6`.
+
 ### Block Shape đủ 27 hình, đổi hình khối đang chọn
 - Bảng hình hiện đủ mọi hướng xoay của 11 loại hình trong game, bấm là chọn đúng hướng.
 - Đang ở Select và có khối được chọn (một hoặc nhiều): bấm hình để đổi ngay, giữ nguyên mechanic, màu, ID. Thiếu chỗ thì vật xung quanh dời sang ô trống gần nhất.

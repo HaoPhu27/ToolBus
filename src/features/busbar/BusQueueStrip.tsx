@@ -1,15 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Bus, Plus, Trash2, Wand2 } from 'lucide-react';
+import { Bus, Minus, Plus, Trash2, Wand2 } from 'lucide-react';
 import { getBusColorHex, getColorName } from '@/core/color/ColorManager';
 import { GAME_COMPAT } from '@/core/constants/mechanics';
 import { convertDataBus } from '@/core/level/DataLevelConvert';
-import { addBus, autoFillBuses, removeBus, reorderBus } from '@/core/operations/LevelOperations';
+import { addBus, autoFillBuses, removeBus, reorderBus, updateBus } from '@/core/operations/LevelOperations';
 import { computePassengerBalance } from '@/core/validator/LevelValidator';
 import { useEditorStore } from '@/store/useEditorStore';
 import { busFromData } from '@/features/canvas/station';
 import { BusArt } from './BusArt';
 
 const DOCKS = GAME_COMPAT.DEFAULT_DOCK_COUNT;
+const MIN_SEATS = Math.min(...GAME_COMPAT.BUS_CAPACITIES);
+const MAX_SEATS = Math.max(...GAME_COMPAT.BUS_CAPACITIES);
 /** Pointer travel before a press on a bus becomes a drag. */
 const DRAG_START = 5;
 const EDGE_SCROLL = 60;
@@ -58,6 +60,16 @@ export const BusQueueStrip: React.FC = React.memo(() => {
     if (to === from || to < 0 || to >= buses.length) return;
     commitLevel(reorderBus(useEditorStore.getState().level, activeWaveIndex, from, to));
     select(to);
+  };
+
+  const setSeats = (index: number, seats: number) => {
+    const bus = buses[index];
+    if (!bus || seats === bus.capacity) return;
+    if (!GAME_COMPAT.BUS_CAPACITIES.includes(seats)) {
+      pushToast('warning', `Xe trong game chỉ có ${MIN_SEATS}–${MAX_SEATS} ghế`);
+      return;
+    }
+    commitLevel(updateBus(level, activeWaveIndex, index, bus.idColor, seats));
   };
 
   const remove = (index: number) => {
@@ -189,6 +201,43 @@ export const BusQueueStrip: React.FC = React.memo(() => {
         </div>
       </div>
 
+      {/* Seats of the selected bus */}
+      <div className="flex h-11 shrink-0 items-center gap-2 border-t border-white/10 px-3 text-[13px]">
+        {buses[selectedIndex] ? (
+          <>
+            <span className="h-4 w-4 shrink-0 rounded" style={{ backgroundColor: getBusColorHex(buses[selectedIndex].idColor) }} />
+            <label htmlFor="bus-seats" className="font-semibold whitespace-nowrap text-white">
+              Xe {selectedIndex + 1}: số ghế
+            </label>
+            <button
+              type="button"
+              title="Bớt 1 ghế"
+              disabled={buses[selectedIndex].capacity <= MIN_SEATS}
+              onClick={() => setSeats(selectedIndex, buses[selectedIndex].capacity - 1)}
+              className="ios-btn flex h-8 w-8 items-center justify-center rounded-[8px] disabled:opacity-40"
+            >
+              <Minus className="h-4 w-4" />
+            </button>
+            <SeatInput
+              key={buses[selectedIndex].id}
+              value={buses[selectedIndex].capacity}
+              onCommit={(seats) => setSeats(selectedIndex, seats)}
+            />
+            <button
+              type="button"
+              title="Thêm 1 ghế"
+              disabled={buses[selectedIndex].capacity >= MAX_SEATS}
+              onClick={() => setSeats(selectedIndex, buses[selectedIndex].capacity + 1)}
+              className="ios-btn flex h-8 w-8 items-center justify-center rounded-[8px] disabled:opacity-40"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+          </>
+        ) : (
+          <span className="text-[#9AA3B8]">Bấm vào một xe để sửa số ghế</span>
+        )}
+      </div>
+
       {/* The line starts top right with the buses at the docks and runs right to left, row after row */}
       <div
         ref={roadRef}
@@ -216,7 +265,7 @@ export const BusQueueStrip: React.FC = React.memo(() => {
                 aria-selected={selected}
                 aria-label={`Xe ${i + 1}: ${getColorName(bus.idColor)}, ${bus.capacity} ghế`}
                 tabIndex={0}
-                title="Kéo để đổi vị trí. Bàn phím: → lên trước, ← lùi sau, Delete để xoá"
+                title="Kéo để đổi vị trí. Bàn phím: → lên trước, ← lùi sau, 2–6 đổi số ghế, Delete để xoá"
                 onPointerDown={(e) => {
                   if (e.button === 0) setPress({ index: i, x: e.clientX, y: e.clientY });
                 }}
@@ -226,7 +275,10 @@ export const BusQueueStrip: React.FC = React.memo(() => {
                     move(i, to);
                     cardRefs.current[to]?.focus();
                   } else if (e.key === 'Delete') remove(i);
-                  else if (e.key === 'Enter') select(i);
+                  else if (/^[0-9]$/.test(e.key)) {
+                    select(i);
+                    setSeats(i, Number(e.key));
+                  } else if (e.key === 'Enter') select(i);
                   else return;
                   e.preventDefault();
                   e.stopPropagation();
@@ -272,6 +324,36 @@ export const BusQueueStrip: React.FC = React.memo(() => {
     </div>
   );
 });
+
+/** Takes a valid number as soon as it is typed; anything else is checked on Enter or when leaving the field. */
+const SeatInput: React.FC<{ value: number; onCommit: (seats: number) => void }> = ({ value, onCommit }) => {
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
+  const commit = () => {
+    if (text !== '') onCommit(Number(text));
+    setText(String(value));
+  };
+  return (
+    <input
+      id="bus-seats"
+      type="number"
+      inputMode="numeric"
+      min={MIN_SEATS}
+      max={MAX_SEATS}
+      value={text}
+      onFocus={(e) => e.target.select()}
+      onChange={(e) => {
+        setText(e.target.value);
+        if (GAME_COMPAT.BUS_CAPACITIES.includes(Number(e.target.value))) onCommit(Number(e.target.value));
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') commit();
+      }}
+      onBlur={commit}
+      className="inset-track h-8 w-14 rounded-[8px] text-center font-mono-num text-[15px] font-bold text-white outline-none"
+    />
+  );
+};
 
 /** Space between two buses; opens up where the dragged bus would land. */
 const DropGap: React.FC<{ active: boolean }> = ({ active }) => (
