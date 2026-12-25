@@ -66,7 +66,6 @@ export const BoardCanvas: React.FC = React.memo(() => {
 
   const commitLevel = useEditorStore((s) => s.commitLevel);
   const setSelectedTarget = useEditorStore((s) => s.setSelectedTarget);
-  const setInspectorTab = useEditorStore((s) => s.setInspectorTab);
   const simRules = useEditorStore((s) => s.simRules);
   const toggleSelectedBlockId = useEditorStore((s) => s.toggleSelectedBlockId);
   const clearSelectedBlockIds = useEditorStore((s) => s.clearSelectedBlockIds);
@@ -421,6 +420,7 @@ export const BoardCanvas: React.FC = React.memo(() => {
       selectedCell: selectedTarget?.kind === 'cell' && !dragging ? { x: selectedTarget.x, y: selectedTarget.y } : null,
       selectedMegaCrateId: selectedTarget?.kind === 'megacrate' ? selectedTarget.id : null,
       selectedElevatorId: selectedTarget?.kind === 'elevator' ? selectedTarget.id : null,
+      selectedCurtainId: selectedTarget?.kind === 'curtain' ? selectedTarget.id : null,
       selectedBlockIds,
       highlightColorId,
       hoverCell: dragging ? null : hoverCell,
@@ -492,8 +492,8 @@ export const BoardCanvas: React.FC = React.memo(() => {
         (r) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h,
       );
       if (dock >= 0 && station.docks[dock]) {
+        useEditorStore.getState().setToolMode('select');
         setSelectedTarget({ kind: 'bus', index: dock });
-        setInspectorTab('inspect');
       }
     }
     if (!cell || !wave) return;
@@ -670,8 +670,9 @@ export const BoardCanvas: React.FC = React.memo(() => {
         cell.y < c.Position.Y + c.Arena.Y,
     );
     if (curtain && owner?.kind === 'cell' && owner.mechanic === MechanicObject.Empty) {
-      setInspectorTab('overlays');
+      setSelectedTarget({ kind: 'curtain', id: curtain.ID });
       setDragging({ x: e.clientX, y: e.clientY, cells: [], walls: false, region: { kind: 'curtain', id: curtain.ID } });
+      return;
     }
 
     clearSelectedBlockIds();

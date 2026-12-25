@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import { Link2, Palette, Shapes, Trash2, X } from 'lucide-react';
-import { ColorPickerGrid } from '@/components/ColorPickerGrid';
+import { Link2, Shapes, Trash2, X } from 'lucide-react';
 import { MechanicIcon } from '@/components/MechanicIcon';
 import { MECHANIC_METAS } from '@/core/constants/mechanics';
 import { MechanicObject } from '@/core/level/DataLevel';
@@ -19,30 +18,18 @@ export const SelectionBar: React.FC = () => {
   const commitLevel = useEditorStore((s) => s.commitLevel);
   const clear = useEditorStore((s) => s.clearSelectedBlockIds);
   const pushToast = useEditorStore((s) => s.pushToast);
-  const [panel, setPanel] = useState<'color' | 'type' | null>(null);
+  const [showTypes, setShowTypes] = useState(false);
 
   if (toolMode !== 'connect' && ids.length < 2) return null;
 
   const button = 'ios-btn flex h-8 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-semibold';
   return (
     <div className="absolute bottom-14 left-1/2 z-20 flex w-max max-w-[96%] -translate-x-1/2 flex-col items-center gap-2">
-      {panel && ids.length > 0 && (
+      {showTypes && ids.length > 0 && (
         <div className="glass-panel w-[320px] max-w-full rounded-[14px] p-3">
           <div className="mb-2 text-[12.5px] font-semibold text-white">
-            {panel === 'color' ? `Đổi màu ${ids.length} khối` : `Đổi loại ${ids.length} khối (theo thông số Brush)`}
+            Đổi loại {ids.length} khối (theo thông số Brush)
           </div>
-          {panel === 'color' ? (
-            <ColorPickerGrid
-              value={0}
-              compact
-              onChange={(colorId) => {
-                commitLevel(
-                  updateBlocks(level, waveIndex, ids, (info) => (info.IDColor > 0 ? { ...info, IDColor: colorId } : info)),
-                );
-                setPanel(null);
-              }}
-            />
-          ) : (
             <div className="grid grid-cols-5 gap-1.5">
               {BLOCK_TYPES.map((type) => (
                 <button
@@ -58,7 +45,7 @@ export const SelectionBar: React.FC = () => {
                         Direction: info.Direction,
                       })),
                     );
-                    setPanel(null);
+                    setShowTypes(false);
                   }}
                   className="ios-btn flex items-center justify-center rounded-[10px] p-1"
                 >
@@ -66,7 +53,6 @@ export const SelectionBar: React.FC = () => {
                 </button>
               ))}
             </div>
-          )}
         </div>
       )}
 
@@ -76,10 +62,7 @@ export const SelectionBar: React.FC = () => {
         </span>
         {ids.length > 0 && (
           <>
-            <button type="button" className={button} onClick={() => setPanel(panel === 'color' ? null : 'color')}>
-              <Palette className="h-3.5 w-3.5" /> Đổi màu
-            </button>
-            <button type="button" className={button} onClick={() => setPanel(panel === 'type' ? null : 'type')}>
+            <button type="button" className={button} onClick={() => setShowTypes((v) => !v)}>
               <Shapes className="h-3.5 w-3.5" /> Đổi loại
             </button>
             {ids.length === 2 && (

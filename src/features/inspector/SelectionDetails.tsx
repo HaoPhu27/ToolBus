@@ -1,65 +1,13 @@
-import React, { useMemo } from 'react';
-import {
-  AlertCircle,
-  AlertTriangle,
-  CheckCircle2,
-  Plus,
-  RotateCw,
-  Trash2,
-} from 'lucide-react';
-import { ColorPickerGrid } from '@/components/ColorPickerGrid';
+import React from 'react';
+import { Plus, RotateCw, Trash2 } from 'lucide-react';
 import { getColorHex, getColorName, getContrastText } from '@/core/color/ColorManager';
-import {
-  ALL_BLOCK_TYPES,
-  BlockType,
-  DataDirection,
-  directionLabel,
-  getBlockCells,
-  rotateDirectionCW,
-} from '@/core/constants/blockShapes';
+import { ALL_BLOCK_TYPES, BlockType, DataDirection, directionLabel, getBlockCells, rotateDirectionCW } from '@/core/constants/blockShapes';
 import { GAME_COMPAT } from '@/core/constants/mechanics';
-import {
-  BlockAxis,
-  cloneLevel,
-  DataObjectBusMeta,
-  getLevelDimensions,
-  MechanicObject,
-} from '@/core/level/DataLevel';
-import {
-  convertDataBlockInfo,
-  convertDataBrickWall,
-  convertDataBus,
-  convertDataPipe,
-  convertDataItem,
-  convertDataLock,
-  convertDataSpawnPipe,
-  getDataBlockInfo,
-  getDataBrickWall,
-  getDataItem,
-  getDataLock,
-  getCoreType,
-  isBlockType,
-} from '@/core/level/DataLevelConvert';
-import {
-  eraseAt,
-  findCellOwner,
-  removeMegaCrate,
-  removeBus,
-  removeConnectionAt,
-  removeCurtain,
-  removeElevator,
-  rotatePipeAt,
-  setOneWayAt,
-  setGateAt,
-  updateMegaCrate,
-  updatePipeQueue,
-  updateBlockInfo,
-  updateBus,
-  updateCurtain,
-  updateElevator,
-} from '@/core/operations/LevelOperations';
-import { validateLevel } from '@/core/validator/LevelValidator';
+import { BlockAxis, cloneLevel, DataObjectBusMeta, MechanicObject } from '@/core/level/DataLevel';
+import { convertDataBlockInfo, convertDataBrickWall, convertDataBus, convertDataPipe, convertDataItem, convertDataLock, convertDataSpawnPipe, getDataBlockInfo, getDataBrickWall, getDataItem, getDataLock, getCoreType, isBlockType } from '@/core/level/DataLevelConvert';
+import { eraseAt, findCellOwner, removeMegaCrate, removeBus, removeCurtain, removeElevator, rotatePipeAt, updateMegaCrate, updatePipeQueue, updateBlockInfo, updateBus, updateCurtain, updateElevator } from '@/core/operations/LevelOperations';
 import { useEditorStore } from '@/store/useEditorStore';
+import { SectionCard } from './SectionCard';
 
 const BLOCK_MECHANICS: MechanicObject[] = [
   MechanicObject.Block,
@@ -90,469 +38,18 @@ const ICE_INNER_TYPES: MechanicObject[] = [
   MechanicObject.Stone,
 ];
 
-export const InspectorPanel: React.FC = React.memo(() => {
+/** Settings of whatever is selected on the board or in the bus line; nothing when there is no selection. */
+export const SelectionDetails: React.FC = () => {
   const level = useEditorStore((s) => s.level);
-  const activeWaveIndex = useEditorStore((s) => s.activeWaveIndex);
+  const waveIndex = useEditorStore((s) => s.activeWaveIndex);
   const selectedTarget = useEditorStore((s) => s.selectedTarget);
-  const inspectorTab = useEditorStore((s) => s.inspectorTab);
-  const highlightColorId = useEditorStore((s) => s.highlightColorId);
   const brush = useEditorStore((s) => s.brush);
+  const onCommit = useEditorStore((s) => s.commitLevel);
+  const onSelect = useEditorStore((s) => s.setSelectedTarget);
+  const onToast = useEditorStore((s) => s.pushToast);
   const brushColorId = brush.colorId;
-
-  const setInspectorTab = useEditorStore((s) => s.setInspectorTab);
-  const setSelectedTarget = useEditorStore((s) => s.setSelectedTarget);
-  const setActiveWaveIndex = useEditorStore((s) => s.setActiveWaveIndex);
-  const setHighlightColorId = useEditorStore((s) => s.setHighlightColorId);
-  const commitLevel = useEditorStore((s) => s.commitLevel);
-  const pushToast = useEditorStore((s) => s.pushToast);
-
-  const wave = level.DataWaves[activeWaveIndex];
-  const validation = useMemo(() => validateLevel(level), [level]);
-
-  const tabs: Array<{ id: typeof inspectorTab; label: string; badge?: number; badgeColor?: string }> = [
-    { id: 'inspect', label: 'Inspect' },
-    {
-      id: 'balance',
-      label: 'Cân màu',
-      badge: validation.balance.isBalancedByColor ? undefined : validation.balance.rows.filter((r) => r.diff !== 0).length,
-      badgeColor: 'bg-[#FF453A] text-white',
-    },
-    { id: 'overlays', label: 'Overlays' },
-    {
-      id: 'validate',
-      label: 'Validate',
-      badge: validation.errors.length + validation.warnings.length || undefined,
-      badgeColor: validation.errors.length > 0 ? 'bg-[#FF453A] text-white' : 'bg-[#FFD60A] text-black',
-    },
-    { id: 'stats', label: 'Stats' },
-  ];
-
-  return (
-    <aside
-      className="glass-panel flex h-full shrink-0 flex-col overflow-hidden"
-      style={{ width: 'var(--inspector-w)', borderRadius: 'var(--radius-panel)' }}
-    >
-      {/* iOS Segmented Tab Bar */}
-      <div className="p-2.5" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
-        <div className="inset-track grid grid-cols-5 gap-0.5 rounded-[10px] p-0.5">
-          {tabs.map((t) => {
-            const active = inspectorTab === t.id;
-            return (
-              <button
-                key={t.id}
-                onClick={() => setInspectorTab(t.id)}
-                className="relative flex items-center justify-center gap-1 rounded-[8px] py-2 text-[12px] font-semibold"
-                style={
-                  active
-                    ? {
-                        background: 'linear-gradient(180deg, #32384C 0%, #262B3A 100%)',
-                        color: '#FFFFFF',
-                        boxShadow: 'var(--shadow-sm)',
-                      }
-                    : { color: 'var(--text-secondary)' }
-                }
-              >
-                <span className="truncate">{t.label}</span>
-                {t.badge !== undefined && t.badge > 0 && (
-                  <span className={`rounded-full px-1 text-[9px] font-bold tabular-nums ${t.badgeColor}`}>
-                    {t.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Tab Content */}
-      <div className="flex-1 overflow-y-auto p-3">
-        {inspectorTab === 'inspect' && wave && (
-          <InspectTab
-            level={level}
-            waveIndex={activeWaveIndex}
-            selectedTarget={selectedTarget}
-            brush={brush}
-            brushColorId={brushColorId}
-            onCommit={commitLevel}
-            onSelect={setSelectedTarget}
-            onToast={pushToast}
-          />
-        )}
-
-        {inspectorTab === 'balance' && (
-          <div className="space-y-3">
-            <div className="flex items-center justify-between rounded-xl border border-white/10 bg-[#181A21] p-3">
-              <div>
-                <div className="text-[11px] text-[#A1A8B8]">Tổng toàn level</div>
-                <div className="mt-0.5 text-sm font-bold tabular-nums text-white">
-                  {validation.balance.totalPassengers} khách / {validation.balance.totalBusSeats} ghế
-                </div>
-              </div>
-              <span
-                className={`rounded-full px-2.5 py-1 text-xs font-bold ${
-                  validation.balance.diff === 0 && validation.balance.isBalancedByColor
-                    ? 'bg-[#30D158]/20 text-[#30D158]'
-                    : 'bg-[#FF453A]/20 text-[#FF453A]'
-                }`}
-              >
-                {validation.balance.diff === 0 && validation.balance.isBalancedByColor
-                  ? 'Cân 100%'
-                  : `Lệch ${validation.balance.diff > 0 ? `+${validation.balance.diff}` : validation.balance.diff}`}
-              </span>
-            </div>
-
-            <div className="text-[11px] text-[#A1A8B8]">
-              Bấm vào dòng màu để highlight các khối màu đó trên bàn:
-            </div>
-
-            <div className="overflow-hidden rounded-xl border border-white/10">
-              <table className="w-full text-left text-[11px]">
-                <thead className="bg-[#181A21] text-[10px] uppercase text-[#6E7689]">
-                  <tr>
-                    <th className="px-2.5 py-2">Màu</th>
-                    <th className="px-2 py-2 text-right">Khách</th>
-                    <th className="px-2 py-2 text-right">Ghế</th>
-                    <th className="px-2.5 py-2 text-right">Lệch</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/5">
-                  {validation.balance.rows.map((r) => {
-                    const hex = getColorHex(r.colorId);
-                    const active = highlightColorId === r.colorId;
-                    return (
-                      <tr
-                        key={r.colorId}
-                        onClick={() => setHighlightColorId(active ? null : r.colorId)}
-                        className={`cursor-pointer transition ${
-                          active ? 'bg-[#0A84FF]/20' : r.diff !== 0 ? 'bg-[#FF453A]/10 hover:bg-[#FF453A]/15' : 'hover:bg-white/5'
-                        }`}
-                      >
-                        <td className="px-2.5 py-1.5">
-                          <div className="flex items-center gap-2">
-                            <span
-                              className="inline-block h-3.5 w-3.5 rounded border border-black/40"
-                              style={{ backgroundColor: hex }}
-                            />
-                            <span className="font-medium text-white">
-                              #{r.colorId} {getColorName(r.colorId)}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="px-2 py-1.5 text-right tabular-nums text-[#D0D6E4]" title={`Board:${r.boardPassengers} Inner:${r.innerPassengers} SpawnPipe:${r.spawnPipePassengers} Pipe:${r.pipePassengers} Elev:${r.elevatorPassengers}`}>
-                          {r.totalPassengers}
-                        </td>
-                        <td className="px-2 py-1.5 text-right tabular-nums text-[#D0D6E4]">{r.busSeats}</td>
-                        <td
-                          className={`px-2.5 py-1.5 text-right font-bold tabular-nums ${
-                            r.diff === 0 ? 'text-[#30D158]' : 'text-[#FF453A]'
-                          }`}
-                        >
-                          {r.diff === 0 ? '✓' : r.diff > 0 ? `+${r.diff}` : r.diff}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {inspectorTab === 'overlays' && wave && (
-          <div className="space-y-3 text-xs">
-            {/* Elevators */}
-            <SectionCard title={`Elevators (${wave.DataObjectElevators.length})`}>
-              {wave.DataObjectElevators.length === 0 ? (
-                <p className="text-[11px] text-[#6E7689]">Dùng tool Elevator kéo vẽ vùng trên bàn để thêm.</p>
-              ) : (
-                <div className="space-y-1.5">
-                  {wave.DataObjectElevators.map((e) => (
-                    <div
-                      key={e.ID}
-                      onClick={() => {
-                        setSelectedTarget({ kind: 'elevator', id: e.ID });
-                        setInspectorTab('inspect');
-                      }}
-                      className="flex cursor-pointer items-center justify-between rounded-lg border border-white/10 bg-[#14161D] px-2.5 py-1.5 hover:border-[#14D9B4]"
-                    >
-                      <span>
-                        EL#{e.ID} tại ({e.Position.X},{e.Position.Y}) • {e.Arena.X}×{e.Arena.Y} • {e.ListObjects.length} vật
-                      </span>
-                      <button
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          commitLevel(removeElevator(level, activeWaveIndex, e.ID));
-                        }}
-                        className="text-[#FF453A] hover:opacity-80"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </SectionCard>
-
-            {/* MegaCrates */}
-            <SectionCard title={`MegaCrates 2×2 (${wave.DataObjectMegaCrates.length})`}>
-              {wave.DataObjectMegaCrates.length === 0 ? (
-                <p className="text-[11px] text-[#6E7689]">Chưa có MegaCrate.</p>
-              ) : (
-                <div className="space-y-1.5">
-                  {wave.DataObjectMegaCrates.map((b) => (
-                    <div
-                      key={b.ID}
-                      onClick={() => {
-                        setSelectedTarget({ kind: 'megacrate', id: b.ID });
-                        setInspectorTab('inspect');
-                      }}
-                      className="flex cursor-pointer items-center justify-between rounded-lg border border-white/10 bg-[#14161D] px-2.5 py-1.5 hover:border-[#C28240]"
-                    >
-                      <span>
-                        MegaCrate #{b.ID} tại ({b.Position.X},{b.Position.Y}) • Count {b.Count}
-                      </span>
-                      <button
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          commitLevel(removeMegaCrate(level, activeWaveIndex, b.ID));
-                        }}
-                        className="text-[#FF453A]"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </SectionCard>
-
-            {/* Curtains */}
-            <SectionCard title={`Curtains (${wave.DataObjectCurtains.length})`}>
-              {wave.DataObjectCurtains.length === 0 ? (
-                <p className="text-[11px] text-[#6E7689]">Chọn tool Curtain rồi kéo vẽ vùng trên bàn để thêm.</p>
-              ) : (
-                <div className="space-y-1.5">
-                  {wave.DataObjectCurtains.map((c) => (
-                    <div
-                      key={c.ID}
-                      className="flex items-center justify-between rounded-lg border border-white/10 bg-[#14161D] px-2.5 py-1.5"
-                    >
-                      <span>
-                        CURTAIN#{c.ID} ({c.Position.X},{c.Position.Y}) • {c.Arena.X}×{c.Arena.Y}
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="number"
-                          min={1}
-                          max={99}
-                          value={c.RequireScore}
-                          onChange={(e) =>
-                            commitLevel(updateCurtain(level, activeWaveIndex, c.ID, Math.max(1, Number(e.target.value) || 1)))
-                          }
-                          className="w-12 rounded border border-white/15 bg-[#181A21] px-1.5 py-0.5 text-right text-white"
-                          title="RequireScore (số cặp nổ để mở)"
-                        />
-                        <button
-                          onClick={() => commitLevel(removeCurtain(level, activeWaveIndex, c.ID))}
-                          className="text-[#FF453A]"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </SectionCard>
-
-            {/* Connections */}
-            <SectionCard title={`Connections (${wave.DataConnections.length})`}>
-              {wave.DataConnections.length === 0 ? (
-                <p className="text-[11px] text-[#6E7689]">Chọn tool Connect (C) hoặc Shift+Click nhiều khối rồi bấm Nối.</p>
-              ) : (
-                <div className="space-y-1.5">
-                  {wave.DataConnections.map((c, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-center justify-between rounded-lg border border-white/10 bg-[#14161D] px-2.5 py-1.5"
-                    >
-                      <span>Nhóm #{idx + 1}: Khối [{c.ListIDObjects.join(', ')}]</span>
-                      <button
-                        onClick={() => commitLevel(removeConnectionAt(level, activeWaveIndex, idx))}
-                        className="text-[#FF453A]"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </SectionCard>
-
-            {/* OneWays & Gates */}
-            <SectionCard title={`OneWays (${wave.DataObjectOneWays.length}) & Gates (${wave.DataObjectGates.length})`}>
-              <div className="space-y-1">
-                {wave.DataObjectOneWays.map((a, idx) => (
-                  <div key={`a-${idx}`} className="flex items-center justify-between rounded bg-[#14161D] px-2 py-1 text-[11px]">
-                    <span>
-                      OneWay ({a.Position.X},{a.Position.Y}) • {directionLabel(a.Direction)}
-                    </span>
-                    <button
-                      onClick={() => commitLevel(setOneWayAt(level, activeWaveIndex, a.Position.X, a.Position.Y, null))}
-                      className="text-[#FF453A]"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
-                ))}
-                {wave.DataObjectGates.map((g, idx) => (
-                  <div key={`g-${idx}`} className="flex items-center justify-between rounded bg-[#14161D] px-2 py-1 text-[11px]">
-                    <span>
-                      Gate ({g.Position.X},{g.Position.Y}) • #{g.IDColor} {getColorName(g.IDColor)}
-                    </span>
-                    <button
-                      onClick={() => commitLevel(setGateAt(level, activeWaveIndex, g.Position.X, g.Position.Y, null))}
-                      className="text-[#FF453A]"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </SectionCard>
-          </div>
-        )}
-
-        {inspectorTab === 'validate' && (
-          <div className="space-y-2.5">
-            {validation.errors.length === 0 && validation.warnings.length === 0 ? (
-              <div className="flex items-center gap-2 rounded-xl border border-[#30D158]/40 bg-[#30D158]/10 p-3 text-xs font-semibold text-[#30D158]">
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-                <span>Level hợp lệ 100% — pass toàn bộ luật DataLevelIO.Validate & cân màu!</span>
-              </div>
-            ) : (
-              <>
-                {validation.errors.map((e, i) => (
-                  <button
-                    key={`e-${i}`}
-                    onClick={() => {
-                      setActiveWaveIndex(e.waveIndex);
-                      if (e.x !== undefined && e.y !== undefined) {
-                        setSelectedTarget({ kind: 'cell', x: e.x, y: e.y });
-                      }
-                    }}
-                    className="flex w-full items-start gap-2 rounded-xl border border-[#FF453A]/35 bg-[#FF453A]/10 p-2.5 text-left text-xs text-[#FF9B95] hover:bg-[#FF453A]/15"
-                  >
-                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#FF453A]" />
-                    <span>{e.message}</span>
-                  </button>
-                ))}
-                {validation.warnings.map((w, i) => (
-                  <button
-                    key={`w-${i}`}
-                    onClick={() => {
-                      setActiveWaveIndex(w.waveIndex);
-                      if (w.x !== undefined && w.y !== undefined) {
-                        setSelectedTarget({ kind: 'cell', x: w.x, y: w.y });
-                      }
-                    }}
-                    className="flex w-full items-start gap-2 rounded-xl border border-[#FFD60A]/35 bg-[#FFD60A]/10 p-2.5 text-left text-xs text-[#FFE67C] hover:bg-[#FFD60A]/15"
-                  >
-                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#FFD60A]" />
-                    <span>{w.message}</span>
-                  </button>
-                ))}
-              </>
-            )}
-          </div>
-        )}
-
-        {inspectorTab === 'stats' && (
-          <StatsTab level={level} balance={validation.balance} />
-        )}
-      </div>
-    </aside>
-  );
-});
-
-const SectionCard: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
-  <div className="inset-track rounded-[12px] p-3">
-    <div className="mb-2.5 text-[10.5px] font-semibold uppercase tracking-wider text-[#7F8699]">{title}</div>
-    {children}
-  </div>
-);
-
-interface InspectTabProps {
-  level: ReturnType<typeof useEditorStore.getState>['level'];
-  waveIndex: number;
-  selectedTarget: ReturnType<typeof useEditorStore.getState>['selectedTarget'];
-  brush: ReturnType<typeof useEditorStore.getState>['brush'];
-  brushColorId: number;
-  onCommit: (next: ReturnType<typeof useEditorStore.getState>['level']) => void;
-  onSelect: (t: ReturnType<typeof useEditorStore.getState>['selectedTarget']) => void;
-  onToast: (kind: 'info' | 'success' | 'warning' | 'error', msg: string) => void;
-}
-
-const InspectTab: React.FC<InspectTabProps> = ({
-  level,
-  waveIndex,
-  selectedTarget,
-  brush,
-  brushColorId,
-  onCommit,
-  onSelect,
-  onToast,
-}) => {
   const wave = level.DataWaves[waveIndex];
-  if (!selectedTarget || !wave) {
-    const dims = getLevelDimensions(level);
-    return (
-      <div className="space-y-3 text-xs">
-        <SectionCard title={`Thông tin Level (DataLevel v${level.Version})`}>
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[#A1A8B8]">Level ID</span>
-              <input
-                type="number"
-                min={1}
-                value={level.LevelId}
-                onChange={(e) => {
-                  const next = cloneLevel(level);
-                  next.LevelId = Math.max(1, Number(e.target.value) || 1);
-                  onCommit(next);
-                }}
-                className="h-8 w-24 rounded-[8px] border border-white/15 bg-[#14161D] px-2.5 text-right font-mono-num font-semibold text-white outline-none focus:border-[#0A84FF]"
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-[#A1A8B8]">IDMap (Theme)</span>
-              <input
-                type="number"
-                min={0}
-                value={level.IDMap}
-                onChange={(e) => {
-                  const next = cloneLevel(level);
-                  next.IDMap = Math.max(0, Number(e.target.value) || 0);
-                  onCommit(next);
-                }}
-                className="h-8 w-24 rounded-[8px] border border-white/15 bg-[#14161D] px-2.5 text-right font-mono-num text-white outline-none focus:border-[#0A84FF]"
-              />
-            </div>
-            <div className="flex items-center justify-between text-[#A1A8B8]">
-              <span>Lưới hiện tại</span>
-              <span className="font-mono-num font-semibold text-white">
-                {dims.columns} × {dims.rows} • {level.DataWaves.length} Wave
-              </span>
-            </div>
-          </div>
-        </SectionCard>
-
-        <div className="rounded-xl border border-white/10 bg-[#181A21] p-3.5 text-center text-xs text-[#7F8699]">
-          Click vào một khối, vật cản, máy nhả, thang máy hoặc xe buýt để chỉnh sửa chi tiết.
-        </div>
-      </div>
-    );
-  }
+  if (!selectedTarget || !wave) return null;
 
   // 1. Bus Inspector
   if (selectedTarget.kind === 'bus') {
@@ -586,15 +83,6 @@ const InspectTab: React.FC<InspectTabProps> = ({
                 </button>
               ))}
             </div>
-          </div>
-
-          <div className="mb-2">
-            <div className="mb-1 text-[11px] text-[#A1A8B8]">Màu chính (#{bus.idColor} {getColorName(bus.idColor)})</div>
-            <ColorPickerGrid
-              value={bus.idColor}
-              onChange={(c) => onCommit(updateBus(level, waveIndex, idx, c, bus.capacity))}
-              compact
-            />
           </div>
 
           <div className="mt-3 flex items-center justify-between border-t border-white/10 pt-2">
@@ -631,13 +119,6 @@ const InspectTab: React.FC<InspectTabProps> = ({
                 )}
               </div>
             </div>
-            <ColorPickerGrid
-              value={meta.IDColorSecondary}
-              onChange={(sc) =>
-                onCommit(updateBus(level, waveIndex, idx, bus.idColor, bus.capacity, { ...meta, IDColorSecondary: sc }))
-              }
-              compact
-            />
           </div>
 
           {/* Per-seat multi-color ListIDColors editor */}
@@ -737,6 +218,36 @@ const InspectTab: React.FC<InspectTabProps> = ({
           className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#FF453A]/40 bg-[#FF453A]/15 py-1.5 font-semibold text-[#FF6961]"
         >
           <Trash2 className="h-3.5 w-3.5" /> Xoá MegaCrate
+        </button>
+      </SectionCard>
+    );
+  }
+
+  if (selectedTarget.kind === 'curtain') {
+    const curtain = wave.DataObjectCurtains.find((c) => c.ID === selectedTarget.id);
+    if (!curtain) return null;
+    return (
+      <SectionCard title={`Curtain #${curtain.ID} (${curtain.Arena.X}×${curtain.Arena.Y})`}>
+        <div className="flex items-center justify-between">
+          <span className="text-[#A1A8B8]">Số cặp nổ để mở</span>
+          <input
+            type="number"
+            min={1}
+            max={99}
+            value={curtain.RequireScore}
+            onChange={(e) => onCommit(updateCurtain(level, waveIndex, curtain.ID, Math.max(1, Number(e.target.value) || 1)))}
+            className="w-16 rounded border border-white/15 bg-[#14161D] px-2 py-1 text-right text-white tabular-nums"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            onCommit(removeCurtain(level, waveIndex, curtain.ID));
+            onSelect(null);
+          }}
+          className="mt-3 flex h-9 w-full items-center justify-center gap-1.5 rounded-[10px] border border-[#FF453A]/45 bg-[#FF453A]/15 text-xs font-semibold text-[#FF6961] hover:bg-[#FF453A]/25"
+        >
+          <Trash2 className="h-3.5 w-3.5" /> Xoá Curtain
         </button>
       </SectionCard>
     );
@@ -974,16 +485,9 @@ const InspectTab: React.FC<InspectTabProps> = ({
             </div>
           </div>
 
-          {getCoreType(info) !== MechanicObject.Stone ? (
-            <div className="mb-2">
-              <div className="mb-1 text-[11px] text-[#A1A8B8]">
-                Màu khối: #{info.IDColor} {getColorName(info.IDColor)}
-              </div>
-              <ColorPickerGrid value={info.IDColor} onChange={(IDColor) => applyPatch({ IDColor })} />
-            </div>
-          ) : (
-            <div className="mb-2 rounded-lg border border-white/10 bg-[#14161D] px-2.5 py-1.5 text-[11px] text-[#A1A8B8]">
-              Khối đá (Stone): <strong className="text-white">IDColor = 0</strong> (không có màu, không sinh khách).
+          {getCoreType(info) === MechanicObject.Stone && (
+            <div className="mb-2 rounded-lg border border-white/10 bg-[#14161D] px-2.5 py-1.5 text-[12px] text-[#A1A8B8]">
+              Khối đá không có màu và không ra khách.
             </div>
           )}
 
@@ -1059,26 +563,8 @@ const InspectTab: React.FC<InspectTabProps> = ({
             </div>
           )}
 
-          {(getCoreType(info) === MechanicObject.TwoLayer || getCoreType(info) === MechanicObject.KeyTwoLayer) && (
-            <div className="mt-2 border-t border-white/10 pt-2">
-              <div className="mb-1 text-[11px] text-[#A1A8B8]">Màu lớp trong (#{info.InnerColor})</div>
-              <ColorPickerGrid value={info.InnerColor} onChange={(InnerColor) => applyPatch({ InnerColor })} />
-            </div>
-          )}
 
-          {getCoreType(info) === MechanicObject.ColorLock && (
-            <div className="mt-2 border-t border-white/10 pt-2">
-              <div className="mb-1 text-[11px] text-[#A1A8B8]">Màu khoá (#{info.LockColor})</div>
-              <ColorPickerGrid value={info.LockColor} onChange={(LockColor) => applyPatch({ LockColor })} />
-            </div>
-          )}
 
-          {getCoreType(info) === MechanicObject.Crate && (
-            <div className="mt-2 border-t border-white/10 pt-2">
-              <div className="mb-1 text-[11px] text-[#A1A8B8]">Màu thùng (#{info.CrateColor})</div>
-              <ColorPickerGrid value={info.CrateColor} onChange={(CrateColor) => applyPatch({ CrateColor })} />
-            </div>
-          )}
 
           {(getCoreType(info) === MechanicObject.KeyBlock || getCoreType(info) === MechanicObject.KeyTwoLayer) && (
             <div className="mt-2 flex items-center justify-between border-t border-white/10 pt-2">
@@ -1319,71 +805,8 @@ const InspectTab: React.FC<InspectTabProps> = ({
       );
     }
 
-    return (
-      <SectionCard title={`Ô (${x},${y}) — ${MechanicObject[mechanic]}`}>
-        <p className="text-[11px] text-[#A1A8B8]">Giá trị packed: {value.toString()}</p>
-      </SectionCard>
-    );
+    return null;
   }
 
   return null;
 };
-
-const StatsTab: React.FC<{
-  level: ReturnType<typeof useEditorStore.getState>['level'];
-  balance: ReturnType<typeof validateLevel>['balance'];
-}> = ({ level, balance }) => {
-  let blockCount = 0;
-  let busCount = 0;
-  const mechCounts = new Map<string, number>();
-
-  for (const w of level.DataWaves) {
-    busCount += w.DataBusQueue.length;
-    for (const r of w.DataMapTanks) {
-      for (const v of r.Values) {
-        if (v === 0n || v === -1n) continue;
-        const m = Number(v % 100n) as MechanicObject;
-        if (isBlockType(m)) blockCount++;
-        const name = MechanicObject[m] ?? `Type ${m}`;
-        mechCounts.set(name, (mechCounts.get(name) ?? 0) + 1);
-      }
-    }
-    if (w.DataObjectMegaCrates.length) mechCounts.set('MegaCrate', (mechCounts.get('MegaCrate') ?? 0) + w.DataObjectMegaCrates.length);
-    if (w.DataObjectCurtains.length) mechCounts.set('Curtain', (mechCounts.get('Curtain') ?? 0) + w.DataObjectCurtains.length);
-    if (w.DataObjectElevators.length) mechCounts.set('Elevator', (mechCounts.get('Elevator') ?? 0) + w.DataObjectElevators.length);
-    if (w.DataObjectOneWays.length) mechCounts.set('OneWay', (mechCounts.get('OneWay') ?? 0) + w.DataObjectOneWays.length);
-    if (w.DataObjectGates.length) mechCounts.set('Gate', (mechCounts.get('Gate') ?? 0) + w.DataObjectGates.length);
-    if (w.DataConnections.length) mechCounts.set('Connection', (mechCounts.get('Connection') ?? 0) + w.DataConnections.length);
-  }
-
-  return (
-    <div className="space-y-3 text-xs">
-      <div className="grid grid-cols-2 gap-2">
-        <StatBox label="Waves" value={level.DataWaves.length} />
-        <StatBox label="Tổng khối" value={blockCount} />
-        <StatBox label="Tổng khách" value={balance.totalPassengers} />
-        <StatBox label="Tổng xe" value={busCount} />
-        <StatBox label="Số màu" value={balance.rows.length} />
-        <StatBox label="Ghế trống" value={balance.totalBusSeats} />
-      </div>
-
-      <SectionCard title="Thống kê Mechanics">
-        <div className="space-y-1">
-          {[...mechCounts.entries()].map(([name, count]) => (
-            <div key={name} className="flex justify-between text-[11px]">
-              <span className="text-[#A1A8B8]">{name}</span>
-              <span className="font-semibold tabular-nums text-white">{count}</span>
-            </div>
-          ))}
-        </div>
-      </SectionCard>
-    </div>
-  );
-};
-
-const StatBox: React.FC<{ label: string; value: number }> = ({ label, value }) => (
-  <div className="rounded-xl border border-white/10 bg-[#181A21] p-2.5">
-    <div className="text-[10px] text-[#6E7689]">{label}</div>
-    <div className="mt-0.5 text-base font-bold tabular-nums text-white">{value}</div>
-  </div>
-);

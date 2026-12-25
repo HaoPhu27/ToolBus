@@ -31,6 +31,7 @@ export type SelectedTarget =
   | { kind: 'cell'; x: number; y: number }
   | { kind: 'megacrate'; id: number }
   | { kind: 'elevator'; id: number }
+  | { kind: 'curtain'; id: number }
   | { kind: 'bus'; index: number }
   | null;
 
@@ -43,6 +44,7 @@ export interface ToastItem {
 export type ActiveModal =
   | null
   | 'folders'
+  | 'details'
   | 'settings'
   | 'newLevel'
   | 'tools'
@@ -158,7 +160,8 @@ interface EditorState {
   selectedTarget: SelectedTarget;
   selectedBlockIds: number[];
   highlightColorId: number | null;
-  inspectorTab: 'inspect' | 'balance' | 'overlays' | 'validate' | 'stats';
+  /** Tab of the level details dialog. */
+  inspectorTab: 'balance' | 'overlays' | 'validate' | 'stats';
 
   camera: { zoom: number; panX: number; panY: number };
   showIds: boolean;
@@ -235,7 +238,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   selectedTarget: null,
   selectedBlockIds: [],
   highlightColorId: null,
-  inspectorTab: 'inspect',
+  inspectorTab: 'validate',
 
   camera: { zoom: 1, panX: 0, panY: 0 },
   showIds: true,

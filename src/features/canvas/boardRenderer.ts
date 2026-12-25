@@ -93,6 +93,7 @@ export interface BoardRenderOptions {
   selectedCell?: { x: number; y: number } | null;
   selectedMegaCrateId?: number | null;
   selectedElevatorId?: number | null;
+  selectedCurtainId?: number | null;
   selectedBlockIds?: number[];
   highlightColorId?: number | null;
   hoverCell?: { x: number; y: number } | null;
@@ -637,7 +638,7 @@ export function renderBoard(ctx: CanvasRenderingContext2D, opts: BoardRenderOpti
   if (opts.showOverlays) {
     for (const c of wave.DataObjectCurtains) {
       const { px, py } = dataToScreen(c.Position.X, c.Position.Y + c.Arena.Y - 1, rows);
-      drawCurtain(ctx, px, py, c.Arena.X * CELL_SIZE, c.Arena.Y * CELL_SIZE, c.RequireScore, false);
+      drawCurtain(ctx, px, py, c.Arena.X * CELL_SIZE, c.Arena.Y * CELL_SIZE, c.RequireScore, opts.selectedCurtainId === c.ID);
     }
   }
 

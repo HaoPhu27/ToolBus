@@ -4,6 +4,11 @@ Tất cả thay đổi đáng chú ý của **BusPop Level Studio** được ghi
 
 ## [Unreleased] — 2026-12-24
 
+### Bảng màu dùng chung bên phải
+- Bảng phải chỉ còn một bảng màu: chọn khối (một hoặc nhiều), xe hay cổng thì bấm màu để đổi ngay; không chọn gì thì là màu cho khối mới. Khối hai lớp / khoá màu / thùng và xe hai màu có nút chọn phần cần đổi.
+- Thông số của vật đang chọn hiện ngay dưới bảng màu. Rèm bấm vào ô trống bên trong để chọn và sửa số cặp nổ.
+- Lỗi, cân màu, danh sách overlay và thống kê mở từ nút Valid / lỗi trên thanh công cụ.
+
 ### Bảng trái gọn lại
 - Mọi mechanic gom thành một lưới icon ngay dưới thanh công cụ, thông số Brush nằm liền bên dưới (ẩn khi không có gì để chỉnh).
 

@@ -3,7 +3,8 @@ import { ToastHost } from '@/components/ToastHost';
 import { BatchModal } from '@/features/batch/BatchModal';
 import { BusQueueStrip } from '@/features/busbar/BusQueueStrip';
 import { BoardCanvas } from '@/features/canvas/BoardCanvas';
-import { InspectorPanel } from '@/features/inspector/InspectorPanel';
+import { ColorPanel } from '@/features/inspector/ColorPanel';
+import { LevelDetailsModal } from '@/features/inspector/LevelDetailsModal';
 import { ToolPalette } from '@/features/palette/ToolPalette';
 import { PlaytestModal } from '@/features/playtest/PlaytestModal';
 import { ShortcutFooterBar } from '@/features/shortcuts/ShortcutFooterBar';
@@ -69,7 +70,7 @@ export const App: React.FC = () => {
             <BoardCanvas />
           </div>
         </div>
-        <InspectorPanel />
+        <ColorPanel />
       </main>
 
       <ShortcutFooterBar />
@@ -77,6 +78,7 @@ export const App: React.FC = () => {
 
       {/* Lazy-mounted modals so closed modals hold zero subscriptions */}
       {activeModal === 'folders' && <FolderSetupModal onClose={closeModal} />}
+      {activeModal === 'details' && <LevelDetailsModal onClose={closeModal} />}
       {activeModal === 'settings' && <SettingsModal onClose={closeModal} />}
       {activeModal === 'newLevel' && <NewLevelModal onClose={closeModal} />}
       {activeModal === 'tools' && <ToolsModal onClose={closeModal} />}

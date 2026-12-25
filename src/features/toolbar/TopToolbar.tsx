@@ -295,8 +295,11 @@ export const TopToolbar: React.FC = React.memo(() => {
       {/* Right Cluster: Live Validate Status Pill + Display Toggles */}
       <div className="flex items-center gap-1.5">
         <button
-          onClick={() => setInspectorTab('validate')}
-          title="Xem chi tiết Validate"
+          onClick={() => {
+            setInspectorTab('validate');
+            setActiveModal('details');
+          }}
+          title="Lỗi, cân màu, danh sách overlay và thống kê của level"
           className="flex h-8 items-center gap-1.5 rounded-[10px] px-2.5 text-[11px] font-semibold tabular-nums"
           style={
             validation.errors.length > 0

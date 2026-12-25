@@ -8,10 +8,9 @@ import {
   Link2,
   RotateCw,
 } from 'lucide-react';
-import { ColorPickerGrid } from '@/components/ColorPickerGrid';
 import { Keycap } from '@/components/Keycap';
 import { MechanicIcon, OverlayIcon } from '@/components/MechanicIcon';
-import { getColorHex, getColorName } from '@/core/color/ColorManager';
+import { getColorHex } from '@/core/color/ColorManager';
 import {
   ALL_SHAPES,
   canonicalDirection,
@@ -91,7 +90,6 @@ export const ToolPalette: React.FC = React.memo(() => {
   const areaTool = PLACEABLES.find((p) => p.mode !== 'paint' && p.mode === toolMode);
   /** Mechanic whose settings matter now; none while an area tool is in hand. */
   const placing = areaTool ? null : brush.mechanic;
-  const activeHex = getColorHex(brush.colorId);
 
   // In Select mode the shape buttons act on the selected block(s), otherwise on the brush
   const level = useEditorStore((s) => s.level);
@@ -298,29 +296,6 @@ export const ToolPalette: React.FC = React.memo(() => {
               </ParamRow>
             )}
 
-            {(placing === MechanicObject.TwoLayer ||
-              placing === MechanicObject.KeyTwoLayer ||
-              placing === MechanicObject.ColorLock ||
-              placing === MechanicObject.Crate ||
-              ((placing === MechanicObject.Ice || placing === MechanicObject.ChainLock) &&
-                (brush.iceInnerType === MechanicObject.TwoLayer ||
-                  brush.iceInnerType === MechanicObject.ColorLock ||
-                  brush.iceInnerType === MechanicObject.Crate))) && (
-              <div>
-                <div className="mb-1 flex justify-between text-[11px] text-[#C4C9D6]">
-                  <span>Màu phụ</span>
-                  <span className="font-mono-num font-semibold text-white">
-                    #{brush.innerColorId} {getColorName(brush.innerColorId)}
-                  </span>
-                </div>
-                <ColorPickerGrid
-                  value={brush.innerColorId}
-                  onChange={(innerColorId) => patchBrush({ innerColorId })}
-                  compact
-                />
-              </div>
-            )}
-
             {(placing === MechanicObject.KeyBlock ||
               placing === MechanicObject.KeyTwoLayer ||
               placing === MechanicObject.Lock ||
@@ -417,37 +392,6 @@ export const ToolPalette: React.FC = React.memo(() => {
             )}
           </div>
         </div>
-      </div>
-
-      {/* 2. 30-Color Palette (HungryFrog chunky aspect-square style) */}
-      <div className="p-3 space-y-2.5" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
-        <div className="flex items-center justify-between">
-          <span className="text-[12px] font-medium text-[#C4C9D6]">Color palette (1–30)</span>
-          <span className="font-mono-num text-[11px] text-[#7F8699]">30 colors</span>
-        </div>
-
-        {/* Selected color preview bar */}
-        <div
-          className="flex items-center justify-between px-2.5 py-2"
-          style={{
-            backgroundColor: 'var(--bg-raised)',
-            border: '1px solid var(--border-default)',
-            borderRadius: '9px',
-          }}
-        >
-          <span className="flex items-center gap-2">
-            <span
-              className="h-4 w-4 shrink-0 rounded-[4px] border border-white/40"
-              style={{ backgroundColor: activeHex }}
-            />
-            <span className="text-[12.5px] font-semibold text-white">
-              {brush.colorId} · {getColorName(brush.colorId)}
-            </span>
-          </span>
-          <span className="font-mono-num text-[11px] text-[#848996]">{activeHex}</span>
-        </div>
-
-        <ColorPickerGrid value={brush.colorId} onChange={(colorId) => patchBrush({ colorId })} compact draggable />
       </div>
 
       {/* 3. Block Shape (11 BlockTypes) + Direction */}

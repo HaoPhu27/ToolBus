@@ -32,7 +32,7 @@ export const BusQueueStrip: React.FC = React.memo(() => {
   const brushColorId = useEditorStore((s) => s.brush.colorId);
   const selectedTarget = useEditorStore((s) => s.selectedTarget);
   const setSelectedTarget = useEditorStore((s) => s.setSelectedTarget);
-  const setInspectorTab = useEditorStore((s) => s.setInspectorTab);
+  const setToolMode = useEditorStore((s) => s.setToolMode);
   const commitLevel = useEditorStore((s) => s.commitLevel);
   const pushToast = useEditorStore((s) => s.pushToast);
 
@@ -52,8 +52,8 @@ export const BusQueueStrip: React.FC = React.memo(() => {
   }, [wave]);
 
   const select = (index: number) => {
+    setToolMode('select'); // so the palette recolors this bus, not the brush
     setSelectedTarget({ kind: 'bus', index });
-    setInspectorTab('inspect');
   };
 
   const move = (from: number, to: number) => {
