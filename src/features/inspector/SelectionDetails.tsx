@@ -405,6 +405,8 @@ export const SelectionDetails: React.FC = () => {
     );
   }
 
+  if (selectedTarget.kind !== 'cell') return null; // gates and one-way cells are edited on the board
+
   // 4. Cell / Block / Pipe / SpawnPipe / Obstacle Inspector
   const owner = findCellOwner(wave, selectedTarget.x, selectedTarget.y);
   if (!owner) return null;

@@ -4,6 +4,11 @@ Tất cả thay đổi đáng chú ý của **BusPop Level Studio** được ghi
 
 ## [Unreleased] — 2026-12-24
 
+### Sửa mechanic ngay trên bàn
+- Bấm vào mechanic đã đặt, dù đang cầm công cụ nào, sẽ mở bảng sửa ngay cạnh nó: máu / số lượt, kích thước, màu, hướng, KeyId, gỡ mechanic, xoá.
+- Cầm mechanic bấm lên khối thường: khối nhận mechanic đó, giữ nguyên màu và hình.
+- Rèm chỉnh được rộng / cao, thang máy đổi 1×1 ↔ 2×2; công cụ Curtain / Elevator bấm vào vùng cũ để sửa kể cả khi bị khối che. Phím Delete xoá được mọi vật đang chọn.
+
 ### Bảng màu dùng chung bên phải
 - Bảng phải chỉ còn một bảng màu: chọn khối (một hoặc nhiều), xe hay cổng thì bấm màu để đổi ngay; không chọn gì thì là màu cho khối mới. Khối hai lớp / khoá màu / thùng và xe hai màu có nút chọn phần cần đổi.
 - Thông số của vật đang chọn hiện ngay dưới bảng màu. Rèm bấm vào ô trống bên trong để chọn và sửa số cặp nổ.

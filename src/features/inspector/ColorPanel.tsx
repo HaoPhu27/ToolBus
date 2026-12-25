@@ -104,7 +104,7 @@ export const ColorPanel: React.FC = React.memo(() => {
     }
 
     const gate =
-      toolMode === 'select' && selectedTarget?.kind === 'cell'
+      toolMode === 'select' && selectedTarget?.kind === 'gate'
         ? wave?.DataObjectGates.find((g) => g.Position.X === selectedTarget.x && g.Position.Y === selectedTarget.y)
         : undefined;
     if (gate) {

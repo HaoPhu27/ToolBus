@@ -1,6 +1,18 @@
 import { useEffect } from 'react';
 import { rotateDirectionCW } from '@/core/constants/blockShapes';
-import { deleteBlocks, eraseAt, findCellOwner, moveObjects, rotateBlockAt, updateBlocks } from '@/core/operations/LevelOperations';
+import {
+  deleteBlocks,
+  eraseAt,
+  findCellOwner,
+  moveObjects,
+  removeCurtain,
+  removeElevator,
+  removeMegaCrate,
+  rotateBlockAt,
+  setGateAt,
+  setOneWayAt,
+  updateBlocks,
+} from '@/core/operations/LevelOperations';
 import { MechanicObject } from '@/core/level/DataLevel';
 import { convertDataBlockInfo } from '@/core/level/DataLevelConvert';
 import { FIT_BOARD_EVENT } from '@/features/canvas/BoardCanvas';
@@ -22,6 +34,26 @@ export const QUICK_BRUSHES: readonly MechanicObject[] = [
 ];
 
 type Editor = ReturnType<typeof useEditorStore.getState>;
+
+/** The level without the selected object, or null when Delete does nothing to it. */
+function withoutSelected({ level, activeWaveIndex: wave, selectedTarget: t }: Editor): Editor['level'] | null {
+  switch (t?.kind) {
+    case 'cell':
+      return eraseAt(level, wave, t.x, t.y);
+    case 'gate':
+      return setGateAt(level, wave, t.x, t.y, null);
+    case 'oneway':
+      return setOneWayAt(level, wave, t.x, t.y, null);
+    case 'megacrate':
+      return removeMegaCrate(level, wave, t.id);
+    case 'elevator':
+      return removeElevator(level, wave, t.id);
+    case 'curtain':
+      return removeCurtain(level, wave, t.id);
+    default:
+      return null;
+  }
+}
 
 /** Hidden ↔ plain block for the selection; other mechanics are left alone. */
 function toggleHidden(editor: Editor): void {
@@ -76,6 +108,7 @@ export function useKeyboardShortcuts(): void {
       if (e.key === 'Escape') {
         editor.setToolMode('select');
         editor.clearSelectedBlockIds();
+        editor.setSelectedTarget(null);
         return;
       }
 
@@ -144,10 +177,10 @@ export function useKeyboardShortcuts(): void {
         if (editor.selectedBlockIds.length > 1) {
           editor.commitLevel(deleteBlocks(editor.level, editor.activeWaveIndex, editor.selectedBlockIds));
           editor.clearSelectedBlockIds();
-        } else if (editor.selectedTarget?.kind === 'cell') {
-          editor.commitLevel(
-            eraseAt(editor.level, editor.activeWaveIndex, editor.selectedTarget.x, editor.selectedTarget.y),
-          );
+        } else {
+          const next = withoutSelected(editor);
+          if (!next) return;
+          editor.commitLevel(next);
           editor.setSelectedTarget(null);
         }
       } else if (e.key === '[') {

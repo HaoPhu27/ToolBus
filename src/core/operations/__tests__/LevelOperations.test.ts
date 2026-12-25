@@ -32,6 +32,9 @@ import {
   setGateAt,
   swapColors,
   updatePipeQueue,
+  placeCurtain,
+  resizeRegion,
+  setPipeDirection,
 } from '../LevelOperations';
 import { convertDataItem, convertDataPipe, getDataItem } from '@/core/level/DataLevelConvert';
 import { validateLevel } from '@/core/validator/LevelValidator';
@@ -335,5 +338,37 @@ describe('LevelOperations (Immutable Transforms)', () => {
     locks = placeBlock(locks, 0, 0, 5, { Type: MechanicObject.KeyBlock, KeyId: 1, IDColor: 3 }).level;
     expect(validateLevel(locks).errors).toEqual([]);
     expect(validateLevel(locks).warnings.map((e) => e.message).join()).toContain('thiếu 1 chìa');
+  });
+});
+
+describe('editing placed mechanics', () => {
+  it('resizes a curtain and keeps it on the board', () => {
+    const lvl = placeCurtain(createEmptyLevel(1, 5, 5), 0, 3, 3, 1, 1, 2);
+    const { columns, rows } = { columns: lvl.DataWaves[0].DataMapTanks[0].Values.length, rows: lvl.DataWaves[0].DataMapTanks.length };
+    const c = resizeRegion(lvl, 0, 'curtain', 1, 99, 2).level.DataWaves[0].DataObjectCurtains[0];
+    expect(c.Arena).toEqual({ X: columns, Y: 2 });
+    expect(c.Position).toEqual({ X: 0, Y: Math.min(3, rows - 2) });
+  });
+
+  it('drops elevator blocks that no longer fit and closes the gap in the floors', () => {
+    const lvl = placeElevator(createEmptyLevel(1, 5, 5), 0, 0, 0, 2, 2, 3);
+    const e = lvl.DataWaves[0].DataObjectElevators[0];
+    const Id = e.ListObjects[0].Id;
+    e.ListObjects = [
+      { X: 0, Y: 0, Order: 0, Id },
+      { X: 1, Y: 1, Order: 1, Id },
+      { X: 0, Y: 0, Order: 2, Id },
+    ];
+    const res = resizeRegion(lvl, 0, 'elevator', e.ID, 1, 1);
+    expect(res.dropped).toBe(1);
+    expect(res.level.DataWaves[0].DataObjectElevators[0].ListObjects.map((o) => o.Order)).toEqual([0, 1]);
+  });
+
+  it('points a pipe any way', () => {
+    const lvl = placeCellMechanic(createEmptyLevel(1, 5, 5), 0, 2, 2, MechanicObject.Pipe, { direction: DataDirection.Up });
+    for (const d of [DataDirection.Up, DataDirection.Down, DataDirection.Left, DataDirection.Right]) {
+      const value = setPipeDirection(lvl, 0, 2, 2, d).DataWaves[0].DataMapTanks[2].Values[2];
+      expect(convertDataPipe(value).direction).toBe(d);
+    }
   });
 });

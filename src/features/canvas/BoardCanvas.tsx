@@ -21,8 +21,9 @@ import {
   setOneWayAt,
   setGateAt,
   splitObjects,
+  updateBlocks,
 } from '@/core/operations/LevelOperations';
-import { brushFromBlock, brushToBlock, useEditorStore } from '@/store/useEditorStore';
+import { brushFromBlock, brushToBlock, SelectedTarget, useEditorStore } from '@/store/useEditorStore';
 import {
   BOARD_PAD,
   boardCanvasSize,
@@ -35,6 +36,7 @@ import {
 import { BalanceStrip } from './BalanceStrip';
 import { drawGrass, drawGrassTuft } from './mechanicArt';
 import { PipeLanes } from './PipeLanes';
+import { MechanicPopover } from './MechanicPopover';
 import { laneOverflow, layoutPipeLanes } from './laneLayout';
 import { SelectionBar } from './SelectionBar';
 import { busFromData, dockRects, Station } from './station';
@@ -63,6 +65,7 @@ export const BoardCanvas: React.FC = React.memo(() => {
   const showCoords = useEditorStore((s) => s.showCoords);
   const showOverlays = useEditorStore((s) => s.showOverlays);
   const showKeyLinks = useEditorStore((s) => s.showKeyLinks);
+  const activeModal = useEditorStore((s) => s.activeModal);
 
   const commitLevel = useEditorStore((s) => s.commitLevel);
   const setSelectedTarget = useEditorStore((s) => s.setSelectedTarget);
@@ -320,7 +323,7 @@ export const BoardCanvas: React.FC = React.memo(() => {
         setSelectedTarget({ kind: 'cell', x, y });
       } else {
         if (!isCellFreeForPlacement(x, y)) {
-          pushToast('warning', 'Ô đã có vật khác — hãy xoá trước khi đặt');
+          pushToast('warning', 'Ô này là wall — dùng công cụ Wall để dời hoặc xoá');
           return;
         }
         const next = placeCellMechanic(curLevel, activeWaveIndex, x, y, brush.mechanic, {
@@ -335,6 +338,67 @@ export const BoardCanvas: React.FC = React.memo(() => {
     },
     [activeWaveIndex, brush, commitLevel, setSelectedTarget, isCellFreeForPlacement, pushToast],
   );
+
+  /**
+   * What the tool in hand would edit on this cell instead of placing something new. `plain-block` = a block without a
+   * mechanic, which takes the one in hand.
+   */
+  const placedAt = (cell: { x: number; y: number }): NonNullable<SelectedTarget> | 'plain-block' | null => {
+    if (!wave) return null;
+    const inside = ({ Position, Arena }: Area) =>
+      cell.x >= Position.X && cell.x < Position.X + Arena.X && cell.y >= Position.Y && cell.y < Position.Y + Arena.Y;
+    const onCell = ({ Position }: { Position: { X: number; Y: number } }) => Position.X === cell.x && Position.Y === cell.y;
+    if (toolMode === 'curtain' || toolMode === 'elevator') {
+      const list: Array<Area & { ID: number }> = toolMode === 'curtain' ? wave.DataObjectCurtains : wave.DataObjectElevators;
+      const region = list.find(inside);
+      return region ? { kind: toolMode, id: region.ID } : null;
+    }
+    if (toolMode === 'gate' || toolMode === 'oneway') {
+      return (toolMode === 'gate' ? wave.DataObjectGates : wave.DataObjectOneWays).some(onCell) ? { kind: toolMode, ...cell } : null;
+    }
+    if (toolMode !== 'megacrate' && (toolMode !== 'paint' || brush.mechanic === MechanicObject.Empty)) return null;
+    const owner = findCellOwner(wave, cell.x, cell.y);
+    if (owner?.kind === 'megacrate') return { kind: 'megacrate', id: owner.megaCrate.ID };
+    if (owner?.kind === 'block') {
+      const takesBrush =
+        toolMode === 'paint' &&
+        owner.info.Type === MechanicObject.Block &&
+        isBlockType(brush.mechanic) &&
+        brush.mechanic !== MechanicObject.Block;
+      return takesBrush ? 'plain-block' : { kind: 'cell', x: owner.originX, y: owner.originY };
+    }
+    const taken = owner && owner.mechanic !== MechanicObject.Empty && owner.mechanic !== MechanicObject.Wall;
+    return taken ? { kind: 'cell', ...cell } : null;
+  };
+
+  /** Cells covered by an object, for outlining it and placing its editor. */
+  const cellsOf = (target: NonNullable<SelectedTarget>): Array<{ x: number; y: number }> => {
+    if (!wave || target.kind === 'bus') return [];
+    if (target.kind === 'curtain' || target.kind === 'elevator') return regionCells(wave, target);
+    if (target.kind === 'megacrate') {
+      const crate = wave.DataObjectMegaCrates.find((m) => m.ID === target.id);
+      return crate ? areaCells(crate) : [];
+    }
+    const owner = target.kind === 'cell' ? findCellOwner(wave, target.x, target.y) : null;
+    return owner?.kind === 'block' ? owner.cells : [{ x: target.x, y: target.y }];
+  };
+
+  const measureSelection = (): DOMRect | null => {
+    const canvas = canvasRef.current;
+    const cells = selectedTarget ? cellsOf(selectedTarget) : [];
+    if (!canvas || cells.length === 0) return null;
+    const rect = canvas.getBoundingClientRect();
+    const k = rect.width / canvasLogicalW;
+    const spots = cells.map((p) => dataToScreen(p.x, p.y, rows));
+    const [x0, y0] = [Math.min(...spots.map((p) => p.px)), Math.min(...spots.map((p) => p.py))];
+    const [x1, y1] = [Math.max(...spots.map((p) => p.px)) + CELL_SIZE, Math.max(...spots.map((p) => p.py)) + CELL_SIZE];
+    return new DOMRect(rect.left + x0 * k, rect.top + y0 * k, (x1 - x0) * k, (y1 - y0) * k);
+  };
+
+  // Hovering something this tool would edit outlines it instead of showing a blocked ghost
+  const editable = hoverCell && !dragging && !elevDragStart ? placedAt(hoverCell) : null;
+  const editableCells =
+    editable && hoverCell ? cellsOf(editable === 'plain-block' ? { kind: 'cell', ...hoverCell } : editable) : null;
 
   const ghostCells = useMemo(() => {
     if (!hoverCell || !wave) return null;
@@ -411,20 +475,20 @@ export const BoardCanvas: React.FC = React.memo(() => {
     renderBoard(ctx, {
       wave: lift?.rest ?? wave,
       hidePipeQueues: showOverlays,
-      dropCells,
+      dropCells: dropCells ?? (editableCells && { cells: editableCells, valid: true }),
       station,
       showIds,
       showCoords,
       showOverlays,
       showKeyLinks,
-      selectedCell: selectedTarget?.kind === 'cell' && !dragging ? { x: selectedTarget.x, y: selectedTarget.y } : null,
+      selectedCell: selectedTarget && 'x' in selectedTarget && !dragging ? { x: selectedTarget.x, y: selectedTarget.y } : null,
       selectedMegaCrateId: selectedTarget?.kind === 'megacrate' ? selectedTarget.id : null,
       selectedElevatorId: selectedTarget?.kind === 'elevator' ? selectedTarget.id : null,
       selectedCurtainId: selectedTarget?.kind === 'curtain' ? selectedTarget.id : null,
       selectedBlockIds,
       highlightColorId,
       hoverCell: dragging ? null : hoverCell,
-      ghostCells,
+      ghostCells: editableCells ? null : ghostCells,
     });
     if (lift) {
       // What was picked up stays faintly visible where it came from
@@ -449,6 +513,10 @@ export const BoardCanvas: React.FC = React.memo(() => {
     highlightColorId,
     hoverCell,
     ghostCells,
+    // editableCells is derived from these and from hoverCell and wave
+    toolMode,
+    brush.mechanic,
+    elevDragStart,
   ]);
 
   const eraseWall = (from: typeof level, cell: { x: number; y: number }) => {
@@ -566,6 +634,32 @@ export const BoardCanvas: React.FC = React.memo(() => {
       return;
     }
 
+    // Whatever tool is in hand, a click on something already placed there picks it up for editing
+    const found = placedAt(cell);
+    if (found === 'plain-block') {
+      const owner = findCellOwner(wave, cell.x, cell.y);
+      if (owner?.kind !== 'block') return;
+      commitLevel(
+        updateBlocks(level, activeWaveIndex, [owner.info.ID], ({ ID, IDColor, BlockType, Direction }) => ({
+          ...brushToBlock({ ...brush, colorId: IDColor }),
+          ID,
+          BlockType,
+          Direction,
+        })),
+      );
+      setSelectedTarget({ kind: 'cell', x: owner.originX, y: owner.originY });
+      return;
+    }
+    if (found) {
+      useEditorStore.getState().setToolMode('select');
+      clearSelectedBlockIds();
+      setSelectedTarget(found);
+      if (found.kind === 'gate' || found.kind === 'oneway') return;
+      const region = found.kind === 'curtain' || found.kind === 'elevator' ? found : undefined;
+      setDragging({ x: e.clientX, y: e.clientY, walls: false, cells: region ? [] : [cell], region });
+      return;
+    }
+
     if (toolMode === 'paint') {
       applyBrushAt(cell.x, cell.y);
       if (!isBlockType(brush.mechanic)) setIsPainting('paint');
@@ -579,19 +673,14 @@ export const BoardCanvas: React.FC = React.memo(() => {
     }
 
     if (toolMode === 'oneway') {
-      const existing = wave.DataObjectOneWays.find((a) => a.Position.X === cell.x && a.Position.Y === cell.y);
-      const nextDir = existing ? rotateDirectionCW(existing.Direction) : brush.direction;
-      commitLevel(setOneWayAt(level, activeWaveIndex, cell.x, cell.y, nextDir));
-      setSelectedTarget({ kind: 'cell', x: cell.x, y: cell.y });
+      commitLevel(setOneWayAt(level, activeWaveIndex, cell.x, cell.y, brush.direction));
+      setSelectedTarget({ kind: 'oneway', x: cell.x, y: cell.y });
       return;
     }
 
     if (toolMode === 'gate') {
-      const existing = wave.DataObjectGates.find((g) => g.Position.X === cell.x && g.Position.Y === cell.y);
-      commitLevel(
-        setGateAt(level, activeWaveIndex, cell.x, cell.y, existing?.IDColor === brush.colorId ? null : brush.colorId),
-      );
-      setSelectedTarget({ kind: 'cell', x: cell.x, y: cell.y });
+      commitLevel(setGateAt(level, activeWaveIndex, cell.x, cell.y, brush.colorId));
+      setSelectedTarget({ kind: 'gate', x: cell.x, y: cell.y });
       return;
     }
 
@@ -676,7 +765,9 @@ export const BoardCanvas: React.FC = React.memo(() => {
     }
 
     clearSelectedBlockIds();
-    setSelectedTarget({ kind: 'cell', x: cell.x, y: cell.y });
+    const onCell = ({ Position }: { Position: { X: number; Y: number } }) => Position.X === cell.x && Position.Y === cell.y;
+    const kind = wave.DataObjectGates.some(onCell) ? 'gate' : wave.DataObjectOneWays.some(onCell) ? 'oneway' : 'cell';
+    setSelectedTarget({ kind, x: cell.x, y: cell.y });
   };
 
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -762,6 +853,9 @@ export const BoardCanvas: React.FC = React.memo(() => {
     >
       <BalanceStrip />
       <SelectionBar />
+      {selectedTarget && selectedTarget.kind !== 'bus' && toolMode === 'select' && selectedBlockIds.length < 2 && !dragging && !panStart && !activeModal && (
+        <MechanicPopover key={JSON.stringify(selectedTarget)} target={selectedTarget} measure={measureSelection} />
+      )}
 
       {/* Floating Bottom-Left Live Cursor / Held Piece HUD */}
       <div

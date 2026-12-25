@@ -32,6 +32,8 @@ export type SelectedTarget =
   | { kind: 'megacrate'; id: number }
   | { kind: 'elevator'; id: number }
   | { kind: 'curtain'; id: number }
+  | { kind: 'gate'; x: number; y: number }
+  | { kind: 'oneway'; x: number; y: number }
   | { kind: 'bus'; index: number }
   | null;
 

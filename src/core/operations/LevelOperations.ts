@@ -539,6 +539,59 @@ export function moveRegion(
   return { level: next, dx: mx, dy: my };
 }
 
+/**
+ * Gives an elevator or curtain another size, shifting it when it would stick out of the board.
+ * Blocks inside an elevator that no longer fit its floor are dropped; `dropped` counts them.
+ */
+export function resizeRegion(
+  level: DataLevel,
+  waveIndex: number,
+  kind: 'elevator' | 'curtain',
+  id: number,
+  width: number,
+  height: number,
+): { level: DataLevel; dropped: number } {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  const elevator = kind === 'elevator' ? w?.DataObjectElevators.find((e) => e.ID === id) : undefined;
+  const region = elevator ?? w?.DataObjectCurtains.find((c) => kind === 'curtain' && c.ID === id);
+  if (!w || !region) return { level, dropped: 0 };
+  const { columns, rows } = getWaveDimensions(w);
+  const X = Math.max(1, Math.min(columns, width));
+  const Y = Math.max(1, Math.min(rows, height));
+  region.Arena = { X, Y };
+  region.Position = { X: Math.min(region.Position.X, columns - X), Y: Math.min(region.Position.Y, rows - Y) };
+  if (!elevator) return { level: next, dropped: 0 };
+  const before = elevator.ListObjects.length;
+  elevator.ListObjects = elevator.ListObjects.filter((o) => {
+    const info = convertDataBlockInfo(o.Id);
+    return info !== null && getBlockCells(o.X, o.Y, info.BlockType, info.Direction).every((c) => c.x >= 0 && c.y >= 0 && c.x < X && c.y < Y);
+  });
+  // Floors must stay numbered 0, 1, 2… once one has become empty
+  const floors = [...new Set(elevator.ListObjects.map((o) => o.Order))].sort((a, b) => a - b);
+  elevator.ListObjects = elevator.ListObjects.map((o) => ({ ...o, Order: floors.indexOf(o.Order) }));
+  return { level: next, dropped: before - elevator.ListObjects.length };
+}
+
+/** Replaces the value of a one-cell object (brick wall, lock). */
+export function setCellValue(level: DataLevel, waveIndex: number, x: number, y: number, value: bigint): DataLevel {
+  const next = cloneLevel(level);
+  const row = next.DataWaves[waveIndex]?.DataMapTanks[y];
+  if (!row || row.Values[x] === undefined) return level;
+  row.Values[x] = value;
+  return next;
+}
+
+export function setPipeDirection(level: DataLevel, waveIndex: number, x: number, y: number, direction: DataDirection): DataLevel {
+  let next = level;
+  for (let i = 0; i < 4; i++) {
+    const value = next.DataWaves[waveIndex]?.DataMapTanks[y]?.Values[x];
+    if (value === undefined || convertDataPipe(value).direction === direction) return next;
+    next = rotatePipeAt(next, waveIndex, x, y);
+  }
+  return next;
+}
+
 /** Rewrites every block whose ID is in `ids`. `change` must keep ID, shape and direction. */
 export function updateBlocks(
   level: DataLevel,
