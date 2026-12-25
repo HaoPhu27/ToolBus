@@ -4,6 +4,9 @@ Tất cả thay đổi đáng chú ý của **BusPop Level Studio** được ghi
 
 ## [Unreleased] — 2026-12-24
 
+### Bảng trái gọn lại
+- Mọi mechanic gom thành một lưới icon ngay dưới thanh công cụ, thông số Brush nằm liền bên dưới (ẩn khi không có gì để chỉnh).
+
 ### Playtest và Giải: diễn hoạt từng khối một, sát luật game hơn
 - **Giải & Hướng dẫn:** mỗi bước chỉ kéo một khối (khối dính đi cùng bạn của nó). Từng việc hiện lần lượt có chú thích: kéo khối theo đường đi, nổ cặp, nổ dây chuyền, khách chạy ra, xe rời / vào bến. Có phát, tạm dừng, tới / lùi từng bước, tốc độ 0.5× – 2×, phím cách và ← →.
 - Lời giải bỏ các bước dời khối thừa, xếp cách ngắn nhất lên đầu. Màn khó tự tìm sâu thêm tối đa 40 giây; giải được 198/200 màn `Levels` ngay ở lượt test nhanh.
