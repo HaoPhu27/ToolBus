@@ -4,10 +4,21 @@ Tất cả thay đổi đáng chú ý của **BusPop Level Studio** được ghi
 
 ## [Unreleased] — 2026-12-24
 
+### Kéo tự do, công cụ Wall, hàng xe bên trái
+- **Select:** kéo khối, ống, đá, ổ khoá, thùng lớn tới bất kỳ đâu; trúng vật khác thì đổi chỗ (vật bị chiếm chỗ sang ô vừa trống, không vừa thì sang chỗ trống gần nhất). Kết quả hiện ngay khi đang kéo. Kéo ô trống của thang máy / rèm để dời cả vùng.
+- **Wall (`W`):** công cụ riêng. Bấm hoặc rê để đặt, bấm lại hoặc chuột phải để bỏ, kéo để đổi chỗ. Các công cụ khác không dời hay xoá wall.
+- **Khu giữa chia đôi:** hàng xe bên trái, xếp từ phải sang trái rồi xuống dòng; bàn chơi bên phải. Màn hình hẹp thì xếp trên dưới.
+- Nút thêm / xoá hàng cột gọn lại, nằm sát từng cạnh bàn.
+
+### Mang từ tool frog sang
+- Thanh cân màu: nút ⇄ (hoặc chuột phải) đổi toàn bộ một màu ở mọi nơi, hoặc chọn mọi khối cùng màu.
+- Chọn nhiều khối (`Shift+Click`): kéo cùng lúc, đổi màu, đổi loại, nối, xoá hàng loạt.
+- Phím `0–9` cầm nhanh mechanic, `H` bật / tắt Hidden, `F` vừa khung, phím mũi tên dời cả nhóm; bảng phím tắt có ô tìm.
+- Cuộn chuột phóng to theo con trỏ.
+
 ### Hàng chờ và bến xe dưới bàn chơi
 - Dưới bàn là 5 ô hàng chờ, vỉa hè, mặt đường và 2 xe đang ở bến như màn gameplay; Playtest và Solver hiện cả khách đang chờ / đã lên xe.
 - Xe vẽ lại theo game: mui trần, viền vàng, quay đầu sang phải, mỗi khách một ghế. Bấm xe ở bến để sửa.
-- Nút `+ / − Row` chuyển sang bên trái bàn.
 
 ### Bỏ nền đen quanh bàn chơi
 - Vùng quanh bàn (cả trong Playtest và Solver) là bãi cỏ như trong game; cỏ cao hơn nền cát, có mép và bóng.
@@ -15,7 +26,7 @@ Tất cả thay đổi đáng chú ý của **BusPop Level Studio** được ghi
 ### Hình mechanic giống game, hàng xe to và kéo thả được
 - Vẽ lại toàn bộ mechanic theo prefab / material của game (`mechanicArt.ts`); bàn chơi, bảng chọn, Playtest và Solver dùng chung một bộ hình.
 - Giá trị game giấu đi vẫn hiện nhỏ cho người xếp level: màu thật của khối ẩn / khối trong thùng, hàng đợi trong ống, số tầng thang máy, `KeyId`.
-- Hàng xe nằm hết chiều ngang: kéo thả (hoặc phím ← →) để đổi thứ tự, đánh dấu 2 xe đang ở bến, xem ghế, khách ngồi sẵn và xe nhiều màu.
+- Hàng xe: kéo thả (hoặc phím ← →) để đổi thứ tự, đánh dấu 2 xe đang ở bến, xem ghế, khách ngồi sẵn và xe nhiều màu.
 - Bấm số khách một màu thì làm mờ các khối màu khác.
 
 ### Bản web trên GitHub Pages

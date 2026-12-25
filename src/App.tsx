@@ -62,13 +62,15 @@ export const App: React.FC = () => {
 
       <main className="flex min-h-0 flex-1 gap-2.5 overflow-hidden">
         <ToolPalette />
-        <div className="flex min-w-0 flex-1 flex-col gap-2.5 overflow-hidden">
-          <BoardCanvas />
+        {/* Bus queue on the left, board on the right; stacked when there is no room side by side */}
+        <div className="@container min-w-0 flex-1">
+          <div className="flex h-full flex-col-reverse gap-2.5 @min-[440px]:flex-row">
+            <BusQueueStrip />
+            <BoardCanvas />
+          </div>
         </div>
         <InspectorPanel />
       </main>
-
-      <BusQueueStrip />
 
       <ShortcutFooterBar />
       <ToastHost />

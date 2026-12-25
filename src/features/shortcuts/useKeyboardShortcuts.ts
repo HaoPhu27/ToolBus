@@ -1,8 +1,66 @@
 import { useEffect } from 'react';
 import { rotateDirectionCW } from '@/core/constants/blockShapes';
-import { eraseAt, findCellOwner, moveBlock, rotateBlockAt } from '@/core/operations/LevelOperations';
+import { deleteBlocks, eraseAt, findCellOwner, moveObjects, rotateBlockAt, updateBlocks } from '@/core/operations/LevelOperations';
+import { MechanicObject } from '@/core/level/DataLevel';
+import { convertDataBlockInfo } from '@/core/level/DataLevelConvert';
+import { FIT_BOARD_EVENT } from '@/features/canvas/BoardCanvas';
 import { brushFromBlock, useEditorStore } from '@/store/useEditorStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
+
+/** Number keys pick a mechanic to paint. */
+export const QUICK_BRUSHES: readonly MechanicObject[] = [
+  MechanicObject.Empty,
+  MechanicObject.Block,
+  MechanicObject.Ice,
+  MechanicObject.TwoLayer,
+  MechanicObject.AxisBlock,
+  MechanicObject.Hidden,
+  MechanicObject.Bomb,
+  MechanicObject.GlassPipe,
+  MechanicObject.Pipe,
+  MechanicObject.StaticRock,
+];
+
+type Editor = ReturnType<typeof useEditorStore.getState>;
+
+/** Origins of the selected blocks: the multi-selection, or the one block under the selected cell. */
+function selectedBlocks(editor: Editor): Array<{ x: number; y: number; id: number }> {
+  const wave = editor.level.DataWaves[editor.activeWaveIndex];
+  if (!wave) return [];
+  if (editor.selectedBlockIds.length > 1) {
+    return wave.DataMapTanks.flatMap((row, y) =>
+      row.Values.flatMap((v, x) => {
+        const info = convertDataBlockInfo(v);
+        return info && editor.selectedBlockIds.includes(info.ID) ? [{ x, y, id: info.ID }] : [];
+      }),
+    );
+  }
+  const target = editor.selectedTarget;
+  const owner = target?.kind === 'cell' ? findCellOwner(wave, target.x, target.y) : null;
+  return owner?.kind === 'block' ? [{ x: owner.originX, y: owner.originY, id: owner.info.ID }] : [];
+}
+
+/** Hidden ↔ plain block for the selection; other mechanics are left alone. */
+function toggleHidden(editor: Editor): void {
+  const wave = editor.level.DataWaves[editor.activeWaveIndex];
+  const ids = selectedBlocks(editor)
+    .filter(({ x, y }) => {
+      const type = convertDataBlockInfo(wave.DataMapTanks[y].Values[x])?.Type;
+      return type === MechanicObject.Block || type === MechanicObject.Hidden;
+    })
+    .map((b) => b.id);
+  if (ids.length === 0) {
+    editor.pushToast('info', 'H chỉ đổi qua lại giữa Block thường và Hidden');
+    return;
+  }
+  editor.commitLevel(
+    updateBlocks(editor.level, editor.activeWaveIndex, ids, (info) =>
+      info.Type === MechanicObject.Block
+        ? { ...info, Type: MechanicObject.Hidden, Hidden: editor.brush.turns }
+        : { ...info, Type: MechanicObject.Block, Hidden: 0 },
+    ),
+  );
+}
 
 export function useKeyboardShortcuts(): void {
   useEffect(() => {
@@ -53,35 +111,34 @@ export function useKeyboardShortcuts(): void {
         return;
       }
 
-      // Arrow keys: nudge selected block 1 cell
-      if (
-        (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
-        editor.selectedTarget?.kind === 'cell'
-      ) {
-        const wave = editor.level.DataWaves[editor.activeWaveIndex];
-        const owner = wave ? findCellOwner(wave, editor.selectedTarget.x, editor.selectedTarget.y) : null;
-        if (owner?.kind === 'block') {
-          e.preventDefault();
-          const dx = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-          const dy = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : 0; // Y up!
-          const moved = moveBlock(
-            editor.level,
-            editor.activeWaveIndex,
-            owner.originX,
-            owner.originY,
-            owner.originX + dx,
-            owner.originY + dy,
-          );
-          if (moved) {
-            editor.commitLevel(moved);
-            editor.setSelectedTarget({ kind: 'cell', x: owner.originX + dx, y: owner.originY + dy });
+      // Arrow keys: nudge the selection 1 cell, trading places with what is in the way
+      const dx = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      const dy = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : 0; // Y up!
+      if (dx !== 0 || dy !== 0) {
+        const target = editor.selectedTarget;
+        const blocks = selectedBlocks(editor);
+        const cells = blocks.length > 0 ? blocks : target?.kind === 'cell' ? [target] : [];
+        if (cells.length === 0) return;
+        e.preventDefault();
+        const moved = moveObjects(editor.level, editor.activeWaveIndex, cells, dx, dy);
+        if (moved && moved.level !== editor.level) {
+          editor.commitLevel(moved.level);
+          if (target?.kind === 'cell') {
+            editor.setSelectedTarget({ kind: 'cell', x: target.x + moved.dx, y: target.y + moved.dy });
           }
-          return;
         }
+        return;
       }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
 
       const k = e.key.toLowerCase();
-      if (k === 'v') editor.setToolMode('select');
+      if (/^[0-9]$/.test(k)) {
+        editor.patchBrush({ mechanic: QUICK_BRUSHES[Number(k)] });
+        editor.setToolMode('paint');
+      } else if (k === 'f') window.dispatchEvent(new Event(FIT_BOARD_EVENT));
+      else if (k === 'h') toggleHidden(editor);
+      else if (k === 'v') editor.setToolMode('select');
+      else if (k === 'w') editor.setToolMode('wall');
       else if (k === 'b') editor.setToolMode('paint');
       else if (k === 'e') editor.setToolMode('erase');
       else if (k === 'i') editor.setToolMode('eyedropper');
@@ -101,7 +158,10 @@ export function useKeyboardShortcuts(): void {
         }
         editor.patchBrush({ direction: rotateDirectionCW(editor.brush.direction) });
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (editor.selectedTarget?.kind === 'cell') {
+        if (editor.selectedBlockIds.length > 1) {
+          editor.commitLevel(deleteBlocks(editor.level, editor.activeWaveIndex, editor.selectedBlockIds));
+          editor.clearSelectedBlockIds();
+        } else if (editor.selectedTarget?.kind === 'cell') {
           editor.commitLevel(
             eraseAt(editor.level, editor.activeWaveIndex, editor.selectedTarget.x, editor.selectedTarget.y),
           );

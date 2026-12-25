@@ -3,6 +3,7 @@ import { BlockType, DataDirection } from '@/core/constants/blockShapes';
 import {
   BlockAxis,
   cloneLevel,
+  createDefaultBlockInfo,
   createEmptyLevel,
   DataBlockInfo,
   DataLevel,
@@ -13,6 +14,7 @@ import { DEFAULT_SIM_RULES } from '@/core/solver/types';
 
 export type ToolMode =
   | 'select'
+  | 'wall'
   | 'paint'
   | 'erase'
   | 'eyedropper'
@@ -84,6 +86,32 @@ export interface BrushConfig {
   megaCrateCount: number;
 }
 
+/** The block this brush paints (ID left at its default). */
+export function brushToBlock(brush: BrushConfig): DataBlockInfo {
+  const { mechanic } = brush;
+  const isWrap = mechanic === MechanicObject.Ice || mechanic === MechanicObject.ChainLock;
+  const isChain = mechanic === MechanicObject.ChainLock;
+  const isStone = mechanic === MechanicObject.Stone || (isWrap && brush.iceInnerType === MechanicObject.Stone);
+  return createDefaultBlockInfo({
+    Type: mechanic,
+    IDColor: isStone ? 0 : brush.colorId,
+    InnerColor: brush.innerColorId,
+    BlockType: brush.blockType,
+    Direction: brush.direction,
+    Ice: mechanic === MechanicObject.Ice ? brush.iceLayers : 0,
+    InnerType: isWrap ? brush.iceInnerType : MechanicObject.Empty,
+    KeyId: brush.keyId,
+    ChainKeyId: isChain ? brush.chainKeyId : 0,
+    ChainKeyCount: isChain ? brush.chainKeyCount : 0,
+    Hidden: brush.turns,
+    Bomb: brush.turns,
+    Axis: brush.axis,
+    LockColor: brush.innerColorId,
+    CrateColor: brush.innerColorId,
+    QueueKey: mechanic === MechanicObject.QueueKey,
+  });
+}
+
 const MAX_HISTORY = 60;
 let toastSeq = 1;
 
@@ -128,6 +156,7 @@ interface EditorState {
   setSelectedTarget: (target: SelectedTarget) => void;
   toggleSelectedBlockId: (id: number) => void;
   clearSelectedBlockIds: () => void;
+  setSelectedBlockIds: (ids: number[]) => void;
   setHighlightColorId: (colorId: number | null) => void;
   setInspectorTab: (tab: EditorState['inspectorTab']) => void;
 
@@ -296,6 +325,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setCamera: (patch) => set((s) => ({ camera: { ...s.camera, ...patch } })),
 
   resetCamera: () => set({ camera: { zoom: 1, panX: 0, panY: 0 } }),
+
+  setSelectedBlockIds: (selectedBlockIds) => set({ selectedBlockIds }),
 
   toggleFlag: (flag) => set((s) => ({ [flag]: !s[flag] })),
 

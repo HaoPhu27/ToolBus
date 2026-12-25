@@ -11,7 +11,12 @@ import {
   duplicateWave,
   eraseAt,
   mirrorHorizontal,
-  moveBlock,
+  findCellOwner,
+  moveObjects,
+  moveRegion,
+  updateBlocks,
+  deleteBlocks,
+  blockIdsByColor,
   placeMegaCrateAt,
   placeBlock,
   placeCellMechanic,
@@ -27,6 +32,72 @@ import {
 } from '../LevelOperations';
 import { convertDataItem, convertDataPipe, getDataItem } from '@/core/level/DataLevelConvert';
 import { validateLevel } from '@/core/validator/LevelValidator';
+
+describe('moveObjects', () => {
+  const block = (lvl: DataLevel, x: number, y: number, color: number, type = BlockType.Block1x1) =>
+    placeBlock(lvl, 0, x, y, { Type: MechanicObject.Block, IDColor: color, BlockType: type }).level;
+  const colorAt = (lvl: DataLevel, x: number, y: number) => {
+    const owner = findCellOwner(lvl.DataWaves[0], x, y);
+    return owner?.kind === 'block' ? owner.info.IDColor : owner?.kind === 'cell' ? MechanicObject[owner.mechanic] : 'crate';
+  };
+
+  it('swaps two objects, also of different kinds', () => {
+    let lvl = block(block(createEmptyLevel(1, 4, 4), 0, 0, 3), 3, 2, 10);
+    lvl = placeCellMechanic(lvl, 0, 1, 1, MechanicObject.GlassPipe);
+    lvl = moveObjects(lvl, 0, [{ x: 0, y: 0 }], 3, 2)!.level;
+    expect([colorAt(lvl, 3, 2), colorAt(lvl, 0, 0)]).toEqual([3, 10]);
+    lvl = moveObjects(lvl, 0, [{ x: 0, y: 0 }], 1, 1)!.level;
+    expect([colorAt(lvl, 1, 1), colorAt(lvl, 0, 0)]).toEqual([10, 'GlassPipe']);
+    expect(lvl.DataWaves[0].DataObjectPipes[0]).toMatchObject({ X: 0, Y: 0 });
+  });
+
+  it('keeps every block when a big one lands on others, and stops at the board edge', () => {
+    let lvl = block(createEmptyLevel(1, 4, 4), 0, 0, 3, BlockType.Block2x2);
+    for (const [x, y, c] of [[3, 3, 10], [2, 2, 6], [3, 2, 7]]) lvl = block(lvl, x, y, c);
+    const moved = moveObjects(lvl, 0, [{ x: 1, y: 1 }], 9, 9)!;
+    expect([moved.dx, moved.dy]).toEqual([2, 2]);
+    const colors = moved.level.DataWaves[0].DataMapTanks.flatMap((_, y) => [0, 1, 2, 3].map((x) => colorAt(moved.level, x, y)));
+    expect(colors.filter((c) => c === 3)).toHaveLength(4);
+    for (const c of [10, 6, 7]) expect(colors.filter((v) => v === c)).toHaveLength(1);
+  });
+
+  it('moves a selection together', () => {
+    let lvl = block(block(createEmptyLevel(1, 4, 4), 0, 0, 3), 1, 0, 10);
+    lvl = moveObjects(lvl, 0, [{ x: 0, y: 0 }, { x: 1, y: 0 }], 1, 0)!.level;
+    expect([0, 1, 2].map((x) => colorAt(lvl, x, 0))).toEqual(['Empty', 3, 10]);
+  });
+
+  it('touches walls only for the Wall tool', () => {
+    const lvl = placeCellMechanic(block(createEmptyLevel(1, 4, 4), 0, 0, 3), 0, 2, 0, MechanicObject.Wall);
+    expect(moveObjects(lvl, 0, [{ x: 0, y: 0 }], 2, 0)).toBeNull();
+    expect(moveObjects(lvl, 0, [{ x: 2, y: 0 }], 1, 0)).toBeNull();
+    expect(eraseAt(lvl, 0, 2, 0)).toBe(lvl);
+    const swapped = moveObjects(lvl, 0, [{ x: 2, y: 0 }], -2, 0, { walls: true })!.level;
+    expect([colorAt(swapped, 0, 0), colorAt(swapped, 2, 0)]).toEqual(['Wall', 3]);
+  });
+});
+
+describe('batch edits and regions', () => {
+  it('recolors and deletes only the chosen blocks, dropping their links', () => {
+    let lvl = createEmptyLevel(1, 4, 4);
+    for (const [x, c] of [[0, 3], [1, 3], [2, 10]]) lvl = placeBlock(lvl, 0, x, 0, { Type: MechanicObject.Block, IDColor: c }).level;
+    const ids = blockIdsByColor(lvl, 0, 3);
+    expect(ids).toHaveLength(2);
+    lvl = addConnection(lvl, 0, ids);
+    lvl = updateBlocks(lvl, 0, ids, (info) => ({ ...info, IDColor: 6 }));
+    expect([blockIdsByColor(lvl, 0, 6), blockIdsByColor(lvl, 0, 10).length]).toEqual([ids, 1]);
+    lvl = deleteBlocks(lvl, 0, [ids[0]]);
+    expect(blockIdsByColor(lvl, 0, 6)).toEqual([ids[1]]);
+    expect(lvl.DataWaves[0].DataConnections).toEqual([]);
+  });
+
+  it('moves an elevator and stops it at the edge', () => {
+    const lvl = placeElevator(createEmptyLevel(1, 5, 5), 0, 0, 0, 2, 2, 3);
+    const id = lvl.DataWaves[0].DataObjectElevators[0].ID;
+    const moved = moveRegion(lvl, 0, 'elevator', id, 9, 1)!;
+    expect(moved.level.DataWaves[0].DataObjectElevators[0].Position).toEqual({ X: 3, Y: 1 });
+  });
+});
 
 describe('LevelOperations (Immutable Transforms)', () => {
   it('places, moves, rotates, connects, and erases polyomino blocks cleanly', () => {
@@ -51,9 +122,9 @@ describe('LevelOperations (Immutable Transforms)', () => {
     lvl = p2.level;
 
     // Move p1 to (2, 1), next to p2 (connected blocks must touch)
-    const moved = moveBlock(lvl, 0, 1, 1, 2, 1);
+    const moved = moveObjects(lvl, 0, [{ x: 1, y: 1 }], 1, 0);
     expect(moved).not.toBeNull();
-    lvl = moved!;
+    lvl = moved!.level;
 
     // Rotate p1 CW
     const rotated = rotateBlockAt(lvl, 0, 2, 1);

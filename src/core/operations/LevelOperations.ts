@@ -197,11 +197,13 @@ function eraseCellInPlace(wave: DataWave, x: number, y: number): void {
   wave.DataMapTanks[y].Values[x] = EMPTY;
 }
 
-export function eraseAt(level: DataLevel, waveIndex: number, x: number, y: number): DataLevel {
+/** Removes what stands on a cell. Walls are only removed by the Wall tool, which passes `walls`. */
+export function eraseAt(level: DataLevel, waveIndex: number, x: number, y: number, { walls = false } = {}): DataLevel {
   // Nothing to erase: keep the same level, so it does not become dirty or fill the undo history
   const current = level.DataWaves[waveIndex];
   const owner = current ? findCellOwner(current, x, y) : null;
   if (!owner || (owner.kind === 'cell' && owner.mechanic === MechanicObject.Empty)) return level;
+  if (!walls && owner.kind === 'cell' && owner.mechanic === MechanicObject.Wall) return level;
   const next = cloneLevel(level);
   eraseCellInPlace(next.DataWaves[waveIndex], x, y);
   return next;
@@ -252,38 +254,178 @@ export function placeBlock(
   return { level: next, placed: true, blockId: info.ID };
 }
 
-export function moveBlock(
+/** Something that can be picked up: a block, a mega crate, or a one-cell object. */
+interface Piece {
+  x: number;
+  y: number;
+  /** Cells it covers, relative to (x, y). */
+  shape: CellCoord[];
+  isWall: boolean;
+  lift: () => void;
+  drop: (x: number, y: number) => void;
+}
+
+function pieceAt(wave: DataWave, x: number, y: number): Piece | null {
+  const owner = findCellOwner(wave, x, y);
+  if (!owner || (owner.kind === 'cell' && owner.mechanic === MechanicObject.Empty)) return null;
+  if (owner.kind === 'megacrate') {
+    const crate = owner.megaCrate;
+    const shape: CellCoord[] = [];
+    for (let dy = 0; dy < crate.Arena.Y; dy++) for (let dx = 0; dx < crate.Arena.X; dx++) shape.push({ x: dx, y: dy });
+    const index = wave.DataObjectMegaCrates.indexOf(crate);
+    return {
+      x: crate.Position.X,
+      y: crate.Position.Y,
+      shape,
+      isWall: false,
+      lift: () => {
+        crate.Position = { X: -99, Y: -99 };
+      },
+      drop: (nx, ny) => {
+        wave.DataObjectMegaCrates[index].Position = { X: nx, Y: ny };
+      },
+    };
+  }
+  const [ox, oy] = owner.kind === 'block' ? [owner.originX, owner.originY] : [x, y];
+  const value = wave.DataMapTanks[oy].Values[ox];
+  return {
+    x: ox,
+    y: oy,
+    shape: owner.kind === 'block' ? owner.cells.map((c) => ({ x: c.x - ox, y: c.y - oy })) : [{ x: 0, y: 0 }],
+    isWall: owner.kind === 'cell' && owner.mechanic === MechanicObject.Wall,
+    lift: () => {
+      wave.DataMapTanks[oy].Values[ox] = EMPTY;
+    },
+    drop: (nx, ny) => {
+      wave.DataMapTanks[ny].Values[nx] = value;
+    },
+  };
+}
+
+/**
+ * Moves everything standing on `from` by (dx, dy), stopping at the board edge. Whatever is in the way trades places:
+ * it takes the spot left behind, or the nearest free one when it does not fit there.
+ * Walls neither move nor give way unless `walls` is set. Returns null when the move is impossible.
+ */
+export function moveObjects(
   level: DataLevel,
   waveIndex: number,
-  oldOriginX: number,
-  oldOriginY: number,
-  newOriginX: number,
-  newOriginY: number,
-): DataLevel | null {
-  if (oldOriginX === newOriginX && oldOriginY === newOriginY) return level;
+  from: readonly CellCoord[],
+  dx: number,
+  dy: number,
+  { walls = false } = {},
+): { level: DataLevel; dx: number; dy: number } | null {
   const next = cloneLevel(level);
   const w = next.DataWaves[waveIndex];
   if (!w) return null;
   const { columns, rows } = getWaveDimensions(w);
-  const val = w.DataMapTanks[oldOriginY]?.Values[oldOriginX];
-  if (val === undefined) return null;
-  const info = convertDataBlockInfo(val);
-  if (!info || info.HasUnknownShape) return null;
 
-  // Temporarily clear old origin
-  w.DataMapTanks[oldOriginY].Values[oldOriginX] = EMPTY;
-
-  const newCells = getBlockCells(newOriginX, newOriginY, info.BlockType, info.Direction);
-  for (const c of newCells) {
-    if (c.x < 0 || c.y < 0 || c.x >= columns || c.y >= rows) return null;
-    const owner = findCellOwner(w, c.x, c.y);
-    if (owner && !(owner.kind === 'cell' && owner.mechanic === MechanicObject.Empty)) {
-      return null;
-    }
+  const movers: Piece[] = [];
+  for (const cell of from) {
+    const piece = pieceAt(w, cell.x, cell.y);
+    if (!piece || (piece.isWall && !walls)) return null;
+    if (!movers.some((m) => m.x === piece.x && m.y === piece.y)) movers.push(piece);
   }
+  if (movers.length === 0) return null;
 
-  w.DataMapTanks[newOriginY].Values[newOriginX] = val;
+  const covered = movers.flatMap((m) => m.shape.map((c) => ({ x: m.x + c.x, y: m.y + c.y })));
+  const clamp = (v: number, values: number[], size: number) =>
+    Math.max(-Math.min(...values), Math.min(size - 1 - Math.max(...values), v));
+  const mx = clamp(dx, covered.map((c) => c.x), columns);
+  const my = clamp(dy, covered.map((c) => c.y), rows);
+  if (mx === 0 && my === 0) return { level, dx: 0, dy: 0 };
+
+  for (const m of movers) m.lift();
+  const displaced: Piece[] = [];
+  for (const c of covered) {
+    const hit = pieceAt(w, c.x + mx, c.y + my);
+    if (!hit) continue;
+    if (hit.isWall && !walls) return null;
+    hit.lift();
+    displaced.push(hit);
+  }
+  for (const m of movers) m.drop(m.x + mx, m.y + my);
+
+  const free = new Set<string>();
+  if (displaced.length > 0) {
+    for (let y = 0; y < rows; y++) for (let x = 0; x < columns; x++) if (!pieceAt(w, x, y)) free.add(`${x},${y}`);
+  }
+  const cellsAt = (p: Piece, x: number, y: number) => p.shape.map((c) => `${x + c.x},${y + c.y}`);
+  for (const p of displaced) {
+    const [tx, ty] = [p.x - mx, p.y - my];
+    let best: { x: number; y: number; distance: number } | null = null;
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < columns; x++) {
+        const distance = Math.hypot(x - tx, y - ty);
+        if ((!best || distance < best.distance) && cellsAt(p, x, y).every((k) => free.has(k))) best = { x, y, distance };
+      }
+    }
+    if (!best) return null;
+    p.drop(best.x, best.y);
+    for (const k of cellsAt(p, best.x, best.y)) free.delete(k);
+  }
+  syncPipesFromGrid(w);
+  return { level: next, dx: mx, dy: my };
+}
+
+/** Moves an elevator or curtain area, stopping at the board edge; what stands on the cells stays. */
+export function moveRegion(
+  level: DataLevel,
+  waveIndex: number,
+  kind: 'elevator' | 'curtain',
+  id: number,
+  dx: number,
+  dy: number,
+): { level: DataLevel; dx: number; dy: number } | null {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  const region = (kind === 'elevator' ? w?.DataObjectElevators : w?.DataObjectCurtains)?.find((r) => r.ID === id);
+  if (!w || !region) return null;
+  const { columns, rows } = getWaveDimensions(w);
+  const { X, Y } = region.Position;
+  const mx = Math.max(-X, Math.min(columns - region.Arena.X - X, dx));
+  const my = Math.max(-Y, Math.min(rows - region.Arena.Y - Y, dy));
+  if (mx === 0 && my === 0) return { level, dx: 0, dy: 0 };
+  region.Position = { X: X + mx, Y: Y + my };
+  return { level: next, dx: mx, dy: my };
+}
+
+/** Rewrites every block whose ID is in `ids`. `change` must keep ID, shape and direction. */
+export function updateBlocks(
+  level: DataLevel,
+  waveIndex: number,
+  ids: readonly number[],
+  change: (info: DataBlockInfo) => DataBlockInfo,
+): DataLevel {
+  const next = cloneLevel(level);
+  for (const row of next.DataWaves[waveIndex]?.DataMapTanks ?? []) {
+    row.Values = row.Values.map((v) => {
+      const info = convertDataBlockInfo(v);
+      return info && !info.HasUnknownShape && ids.includes(info.ID) ? getDataBlockInfo(change(info)) : v;
+    });
+  }
   return next;
+}
+
+export function deleteBlocks(level: DataLevel, waveIndex: number, ids: readonly number[]): DataLevel {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  w?.DataMapTanks.forEach((row, y) =>
+    row.Values.forEach((v, x) => {
+      const info = convertDataBlockInfo(v);
+      if (info && ids.includes(info.ID)) eraseCellInPlace(w, x, y);
+    }),
+  );
+  return next;
+}
+
+export function blockIdsByColor(level: DataLevel, waveIndex: number, colorId: number): number[] {
+  return (level.DataWaves[waveIndex]?.DataMapTanks ?? []).flatMap((row) =>
+    row.Values.flatMap((v) => {
+      const info = convertDataBlockInfo(v);
+      return info && info.IDColor === colorId ? [info.ID] : [];
+    }),
+  );
 }
 
 export function rotateBlockAt(level: DataLevel, waveIndex: number, x: number, y: number): DataLevel | null {

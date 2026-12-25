@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  BrickWall,
   MousePointer2,
   Paintbrush,
   Eraser,
@@ -34,6 +35,7 @@ const PRIMARY_MODES: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { mode: 'select', label: 'Select', keycap: 'V', icon: MousePointer2 },
+  { mode: 'wall', label: 'Wall', keycap: 'W', icon: BrickWall },
   { mode: 'paint', label: 'Paint', keycap: 'B', icon: Paintbrush },
   { mode: 'erase', label: 'Erase', keycap: 'E', icon: Eraser },
   { mode: 'eyedropper', label: 'Pick', keycap: 'I', icon: Pipette },
@@ -85,7 +87,7 @@ export const ToolPalette: React.FC = React.memo(() => {
     >
       {/* 1. iOS Segmented Mode Strip */}
       <div className="p-2.5" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
-        <div className="inset-track grid grid-cols-5 gap-0.5 rounded-[10px] p-0.5">
+        <div className="inset-track grid grid-cols-6 gap-0.5 rounded-[10px] p-0.5">
           {PRIMARY_MODES.map((t) => {
             const Icon = t.icon;
             const active = toolMode === t.mode;
@@ -279,13 +281,20 @@ export const ToolPalette: React.FC = React.memo(() => {
         </div>
         <div className="grid grid-cols-2 gap-1.5">
           {cellMechanics.map((m) => {
-            const active = brush.mechanic === m.type && (toolMode === 'select' || toolMode === 'paint');
+            const isWall = m.type === MechanicObject.Wall;
+            const active = isWall
+              ? toolMode === 'wall'
+              : brush.mechanic === m.type && (toolMode === 'select' || toolMode === 'paint');
             return (
               <button
                 key={m.type}
                 type="button"
                 title={m.description}
                 onClick={() => {
+                  if (isWall) {
+                    setToolMode('wall');
+                    return;
+                  }
                   patchBrush({ mechanic: m.type });
                   setToolMode('paint');
                 }}

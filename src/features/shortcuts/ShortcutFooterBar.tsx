@@ -15,6 +15,9 @@ export const ShortcutFooterBar: React.FC = React.memo(() => {
           <Keycap>V</Keycap> Select
         </span>
         <span className="flex items-center gap-1.5">
+          <Keycap>W</Keycap> Wall
+        </span>
+        <span className="flex items-center gap-1.5">
           <Keycap>B</Keycap> Paint
         </span>
         <span className="flex items-center gap-1.5">

@@ -12,7 +12,9 @@ import { BusArt } from './BusArt';
 const DOCKS = GAME_COMPAT.DEFAULT_DOCK_COUNT;
 /** Pointer travel before a press on a bus becomes a drag. */
 const DRAG_START = 5;
-const EDGE_SCROLL = 70;
+const EDGE_SCROLL = 60;
+/** Buses are drawn a little smaller than at the docks so more of the line fits. */
+const SCALE = 0.86;
 
 interface Drag {
   from: number;
@@ -69,26 +71,27 @@ export const BusQueueStrip: React.FC = React.memo(() => {
     let current: Drag | null = null;
     let frame = 0;
 
-    const gapAt = (x: number) => {
+    // The line runs right to left, then on to the next row
+    const gapAt = (x: number, y: number) => {
       const cards = cardRefs.current.slice(0, buses.length);
       const index = cards.findIndex((el) => {
         const r = el?.getBoundingClientRect();
-        return r !== undefined && x < r.left + r.width / 2;
+        return r !== undefined && (y < r.top || (y < r.bottom + 4 && x > r.left + r.width / 2));
       });
       return index < 0 ? cards.length : index;
     };
     const show = (x: number, y: number) => {
-      current = { from: press.index, gap: gapAt(x), x, y };
+      current = { from: press.index, gap: gapAt(x, y), x, y };
       setDrag(current);
     };
     const scrollAtEdge = () => {
       const road = roadRef.current;
       if (road && current) {
         const r = road.getBoundingClientRect();
-        const before = road.scrollLeft;
-        if (current.x < r.left + EDGE_SCROLL) road.scrollLeft -= 12;
-        else if (current.x > r.right - EDGE_SCROLL) road.scrollLeft += 12;
-        if (road.scrollLeft !== before) show(current.x, current.y);
+        const before = road.scrollTop;
+        if (current.y < r.top + EDGE_SCROLL) road.scrollTop -= 10;
+        else if (current.y > r.bottom - EDGE_SCROLL) road.scrollTop += 10;
+        if (road.scrollTop !== before) show(current.x, current.y);
       }
       frame = requestAnimationFrame(scrollAtEdge);
     };
@@ -130,11 +133,11 @@ export const BusQueueStrip: React.FC = React.memo(() => {
 
   return (
     <div
-      className="glass-panel flex shrink-0 flex-col overflow-hidden select-none"
-      style={{ height: 'var(--busbar-h)', borderRadius: 'var(--radius-panel)' }}
+      className="glass-panel flex min-h-0 basis-2/5 flex-col overflow-hidden select-none @min-[440px]:basis-[43%]"
+      style={{ borderRadius: 'var(--radius-panel)' }}
     >
       {/* Summary, auto-fill and add buttons */}
-      <div className="flex h-12 shrink-0 items-center gap-3 px-4">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2">
         <div className="flex shrink-0 items-center gap-2 text-[14px] font-bold text-white">
           <Bus className="h-4.5 w-4.5 text-[#0A84FF]" />
           <span>
@@ -153,22 +156,18 @@ export const BusQueueStrip: React.FC = React.memo(() => {
         >
           {balance.totalPassengers} khách / {balance.totalBusSeats} ghế
         </span>
-        <span className="hidden min-w-0 truncate text-[12px] text-[#9AA3B8] lg:inline">
-          Kéo xe để đổi thứ tự, bấm để sửa
-        </span>
-
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          <span className="hidden text-[12px] text-[#C4C9D6] md:inline">Thêm xe {getColorName(brushColorId)}</span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[12px] text-[#C4C9D6]">Thêm xe {getColorName(brushColorId)}</span>
           {GAME_COMPAT.BUS_CAPACITIES.map((cap) => (
             <button
               key={cap}
               type="button"
               onClick={() => {
                 commitLevel(addBus(level, activeWaveIndex, brushColorId, cap));
-                requestAnimationFrame(() => roadRef.current?.scrollTo({ left: roadRef.current.scrollWidth }));
+                requestAnimationFrame(() => roadRef.current?.scrollTo({ top: roadRef.current.scrollHeight }));
               }}
               title={`Thêm xe ${cap} ghế màu ${getColorName(brushColorId)} vào cuối hàng`}
-              className="ios-btn flex h-9 min-w-11 items-center justify-center gap-0.5 rounded-[9px] px-2 text-[14px] font-bold"
+              className="ios-btn flex h-9 min-w-10 items-center justify-center gap-0.5 rounded-[9px] px-2 text-[14px] font-bold"
               style={{ boxShadow: `inset 0 -4px 0 ${getBusColorHex(brushColorId)}` }}
             >
               <Plus className="h-3.5 w-3.5" />
@@ -182,7 +181,7 @@ export const BusQueueStrip: React.FC = React.memo(() => {
               pushToast('success', `Đã Auto-fill hàng xe cân bằng cho Wave ${activeWaveIndex + 1}`);
             }}
             title="Tự sinh lại toàn bộ hàng xe khớp số khách từng màu"
-            className="ios-btn ml-1.5 flex h-9 items-center gap-1.5 rounded-[9px] px-3 text-[13px] font-semibold text-[#66B2FF]"
+            className="ios-btn flex h-9 items-center gap-1.5 rounded-[9px] px-3 text-[13px] font-semibold text-[#66B2FF]"
           >
             <Wand2 className="h-4 w-4" />
             <span>Auto-fill</span>
@@ -190,20 +189,17 @@ export const BusQueueStrip: React.FC = React.memo(() => {
         </div>
       </div>
 
-      {/* Road: the first buses stand at the docks, the rest wait behind them */}
+      {/* The line starts top right with the buses at the docks and runs right to left, row after row */}
       <div
         ref={roadRef}
         role="listbox"
         aria-label="Thứ tự xe"
-        className="relative flex min-h-0 flex-1 items-center overflow-x-auto px-3"
+        className="flex min-h-0 flex-1 flex-row-reverse flex-wrap content-start items-center gap-y-1.5 overflow-x-hidden overflow-y-auto p-2"
         style={{ background: '#566385' }}
-        onWheel={(e) => {
-          if (e.deltaY !== 0) e.currentTarget.scrollLeft += e.deltaY;
-        }}
       >
         {buses.length === 0 && (
           <span className="px-3 text-[14px] font-semibold text-white/85">
-            Chưa có xe. Bấm Auto-fill để tự sinh, hoặc thêm từng xe ở góc phải.
+            Chưa có xe. Bấm Auto-fill để tự sinh, hoặc thêm từng xe bằng các nút phía trên.
           </span>
         )}
         {buses.map((bus, i) => {
@@ -220,13 +216,13 @@ export const BusQueueStrip: React.FC = React.memo(() => {
                 aria-selected={selected}
                 aria-label={`Xe ${i + 1}: ${getColorName(bus.idColor)}, ${bus.capacity} ghế`}
                 tabIndex={0}
-                title="Kéo để đổi vị trí. Bàn phím: ← → để dời, Delete để xoá"
+                title="Kéo để đổi vị trí. Bàn phím: → lên trước, ← lùi sau, Delete để xoá"
                 onPointerDown={(e) => {
                   if (e.button === 0) setPress({ index: i, x: e.clientX, y: e.clientY });
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-                    const to = i + (e.key === 'ArrowLeft' ? -1 : 1);
+                    const to = i + (e.key === 'ArrowRight' ? -1 : 1);
                     move(i, to);
                     cardRefs.current[to]?.focus();
                   } else if (e.key === 'Delete') remove(i);
@@ -235,7 +231,7 @@ export const BusQueueStrip: React.FC = React.memo(() => {
                   e.preventDefault();
                   e.stopPropagation();
                 }}
-                className="group relative flex shrink-0 cursor-grab touch-none flex-col items-center gap-1 rounded-[14px] px-2 pt-1.5 pb-1 outline-none hover:bg-white/10 focus-visible:bg-white/10"
+                className="group relative flex shrink-0 cursor-grab touch-none flex-col items-center gap-1 rounded-[14px] px-1 pt-1 pb-0.5 outline-none hover:bg-white/10 focus-visible:bg-white/10"
                 style={{
                   border: selected ? '2.5px solid #FFFFFF' : docked ? '2.5px dashed rgba(255,255,255,0.6)' : '2.5px solid transparent',
                   backgroundColor: selected ? 'rgba(10,132,255,0.45)' : undefined,
@@ -257,11 +253,8 @@ export const BusQueueStrip: React.FC = React.memo(() => {
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
-                <BusArt bus={bus.art} />
+                <BusArt bus={bus.art} scale={SCALE} />
               </div>
-              {i === DOCKS - 1 && buses.length > DOCKS && (
-                <div className="mx-2 h-24 w-1 shrink-0 rounded-full bg-white/45" title="Các xe phía sau đang chờ vào bến" />
-              )}
             </React.Fragment>
           );
         })}
