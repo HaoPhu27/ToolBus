@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   BrickWall,
   MousePointer2,
@@ -18,15 +18,19 @@ import { Keycap } from '@/components/Keycap';
 import { MechanicIcon } from '@/components/MechanicIcon';
 import { getColorHex, getColorName } from '@/core/color/ColorManager';
 import {
-  ALL_BLOCK_TYPES,
+  ALL_SHAPES,
+  canonicalDirection,
+  CellCoord,
   DataDirection,
   directionLabel,
   rotateDirectionCW,
+  ShapeOption,
 } from '@/core/constants/blockShapes';
 import { MECHANIC_METAS } from '@/core/constants/mechanics';
 import { BlockAxis, MechanicObject } from '@/core/level/DataLevel';
 import { isBlockType } from '@/core/level/DataLevelConvert';
-import { ToolMode, useEditorStore } from '@/store/useEditorStore';
+import { reshapeBlock } from '@/core/operations/LevelOperations';
+import { selectedBlocks, ToolMode, useEditorStore } from '@/store/useEditorStore';
 
 const PRIMARY_MODES: Array<{
   mode: ToolMode;
@@ -79,6 +83,48 @@ export const ToolPalette: React.FC = React.memo(() => {
   const blockMechanics = MECHANIC_METAS.filter((m) => m.category === 'block');
   const isBlockBrush = isBlockType(brush.mechanic);
   const activeHex = getColorHex(brush.colorId);
+
+  // In Select mode the shape buttons act on the selected block(s), otherwise on the brush
+  const level = useEditorStore((s) => s.level);
+  const waveIndex = useEditorStore((s) => s.activeWaveIndex);
+  const selectedTarget = useEditorStore((s) => s.selectedTarget);
+  const selectedBlockIds = useEditorStore((s) => s.selectedBlockIds);
+  const selected = useMemo(
+    () => (toolMode === 'select' ? selectedBlocks({ level, activeWaveIndex: waveIndex, selectedTarget, selectedBlockIds }) : []),
+    [toolMode, level, waveIndex, selectedTarget, selectedBlockIds],
+  );
+  const shown =
+    selected.length > 0
+      ? { type: selected[0].info.BlockType, direction: selected[0].info.Direction, colorId: selected[0].info.IDColor || brush.colorId }
+      : { type: brush.blockType, direction: brush.direction, colorId: brush.colorId };
+
+  const pickShape = (shape: ShapeOption) => {
+    patchBrush({ blockType: shape.type, direction: shape.direction });
+    if (selected.length === 0) {
+      if (!isBlockBrush) patchBrush({ mechanic: MechanicObject.Block });
+      setToolMode('paint');
+      return;
+    }
+    const editor = useEditorStore.getState();
+    let next = level;
+    let failed = 0;
+    let displaced = 0;
+    for (const { id } of selected) {
+      // Earlier blocks may have pushed this one aside, so look it up again
+      const block = selectedBlocks({ level: next, activeWaveIndex: waveIndex, selectedTarget: null, selectedBlockIds: [id] })[0];
+      const result = block && reshapeBlock(next, waveIndex, block.x, block.y, shape.type, shape.direction);
+      if (!result) {
+        failed++;
+        continue;
+      }
+      next = result.level;
+      displaced += result.displaced;
+      if (selected.length === 1) editor.setSelectedTarget({ kind: 'cell', x: result.x, y: result.y });
+    }
+    if (next !== level) editor.commitLevel(next);
+    if (failed > 0) editor.pushToast('warning', `${failed} khối không đủ chỗ để đổi sang hình này`);
+    else if (displaced > 0) editor.pushToast('info', `Đã dời ${displaced} vật xung quanh để đủ chỗ`);
+  };
 
   return (
     <aside
@@ -183,7 +229,7 @@ export const ToolPalette: React.FC = React.memo(() => {
       <div className="p-3" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
         <div className="mb-2 flex items-center justify-between">
           <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[#7F8699]">
-            Block Shape (11)
+            {selected.length > 0 ? `Đổi hình ${selected.length > 1 ? `${selected.length} khối` : `khối #${selected[0].id}`}` : `Block Shape (${ALL_SHAPES.length})`}
           </span>
           <button
             type="button"
@@ -196,36 +242,29 @@ export const ToolPalette: React.FC = React.memo(() => {
             <Keycap>R</Keycap>
           </button>
         </div>
-        <div className="grid grid-cols-4 gap-1.5">
-          {ALL_BLOCK_TYPES.map((bt) => {
-            const active = brush.blockType === bt.type;
+        <div className="grid grid-cols-6 gap-1.5">
+          {ALL_SHAPES.map((shape) => {
+            const active = shape.type === shown.type && shape.direction === canonicalDirection(shown.type, shown.direction);
             return (
               <button
-                key={bt.type}
+                key={`${shape.type}:${shape.direction}`}
                 type="button"
-                onClick={() => {
-                  patchBrush({ blockType: bt.type });
-                  if (!isBlockBrush) patchBrush({ mechanic: MechanicObject.Block });
-                  setToolMode('paint');
-                }}
-                className="flex min-h-[50px] flex-col items-center justify-center rounded-[10px] py-2 text-[11px] font-semibold"
+                title={shape.label}
+                aria-label={shape.label}
+                aria-pressed={active}
+                onClick={() => pickShape(shape)}
+                className="flex aspect-square items-center justify-center rounded-[10px]"
                 style={
                   active
                     ? {
                         backgroundColor: 'var(--bg-active)',
                         border: '1.5px solid var(--accent)',
-                        color: '#FFFFFF',
                         boxShadow: '0 0 0 1px rgba(10,132,255,0.25)',
                       }
-                    : {
-                        backgroundColor: 'var(--bg-raised)',
-                        border: '1px solid var(--border-subtle)',
-                        color: 'var(--text-secondary)',
-                      }
+                    : { backgroundColor: 'var(--bg-raised)', border: '1px solid var(--border-subtle)' }
                 }
               >
-                <MiniShape drawing={bt.drawing} color={active ? activeHex : '#9AA3B8'} />
-                <span className="mt-1">{bt.shortLabel}</span>
+                <MiniShape cells={shape.cells} color={active ? getColorHex(shown.colorId) : '#AEB6C8'} />
               </button>
             );
           })}
@@ -593,23 +632,14 @@ const ParamRow: React.FC<{ label: string; children: React.ReactNode }> = ({ labe
   </div>
 );
 
-const MiniShape: React.FC<{ drawing: readonly string[]; color: string }> = ({ drawing, color }) => {
-  const rows = drawing.length;
-  const cols = drawing[0].length;
+const MiniShape: React.FC<{ cells: readonly CellCoord[]; color: string }> = ({ cells, color }) => {
+  const width = Math.max(...cells.map((c) => c.x)) + 1;
+  const height = Math.max(...cells.map((c) => c.y)) + 1;
   return (
-    <div
-      className="grid gap-[2px]"
-      style={{ gridTemplateColumns: `repeat(${cols}, 7.5px)`, gridTemplateRows: `repeat(${rows}, 7.5px)` }}
-    >
-      {drawing.flatMap((row, r) =>
-        row.split('').map((ch, c) => (
-          <div
-            key={`${r}-${c}`}
-            className="h-[7.5px] w-[7.5px] rounded-[2px]"
-            style={{ backgroundColor: ch === '#' ? color : 'transparent' }}
-          />
-        )),
-      )}
-    </div>
+    <svg width={width * 9} height={height * 9} viewBox={`0 0 ${width} ${height}`}>
+      {cells.map((c) => (
+        <rect key={`${c.x},${c.y}`} x={c.x + 0.07} y={c.y + 0.07} width={0.86} height={0.86} rx={0.22} fill={color} />
+      ))}
+    </svg>
   );
 };

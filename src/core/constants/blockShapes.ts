@@ -115,6 +115,28 @@ for (const meta of ALL_BLOCK_TYPES) {
   }
 }
 
+export interface ShapeOption {
+  type: BlockType;
+  direction: DataDirection;
+  label: string;
+  cells: readonly CellCoord[];
+}
+
+/** The direction that stands for this one: turns that give the same outline share the first of them. */
+export function canonicalDirection(type: BlockType, direction: DataDirection): DataDirection {
+  return byKey.get(keyOf(getShapeCells(type, direction)))?.direction ?? direction;
+}
+
+/** Every outline a block can have in the game: each type in each direction that looks different. */
+export const ALL_SHAPES: readonly ShapeOption[] = ALL_BLOCK_TYPES.flatMap((meta) =>
+  CLOCKWISE_DIRECTIONS.filter((d) => canonicalDirection(meta.type, d) === d).map((direction) => ({
+    type: meta.type,
+    direction,
+    label: direction === DataDirection.Up ? meta.name : `${meta.name}, xoay ${quarterTurns(direction) * 90}°`,
+    cells: getShapeCells(meta.type, direction),
+  })),
+);
+
 export function isValidBlockType(v: number): v is BlockType {
   return Number.isInteger(v) && v >= BlockType.Block1x1 && v <= BlockType.BlockJ;
 }

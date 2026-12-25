@@ -357,6 +357,80 @@ function pieceAt(wave: DataWave, x: number, y: number): Piece | null {
   };
 }
 
+/** Puts lifted pieces down at the free spot nearest to where each is wanted; false when one has no room. */
+function settle(w: DataWave, wanted: Array<{ piece: Piece; x: number; y: number }>): boolean {
+  if (wanted.length === 0) return true;
+  const { columns, rows } = getWaveDimensions(w);
+  const free = new Set<string>();
+  for (let y = 0; y < rows; y++) for (let x = 0; x < columns; x++) if (!pieceAt(w, x, y)) free.add(`${x},${y}`);
+  for (const { piece, x: tx, y: ty } of wanted) {
+    const cellsAt = (x: number, y: number) => piece.shape.map((c) => `${x + c.x},${y + c.y}`);
+    let best: { x: number; y: number; distance: number } | null = null;
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < columns; x++) {
+        const distance = Math.hypot(x - tx, y - ty);
+        if ((!best || distance < best.distance) && cellsAt(x, y).every((k) => free.has(k))) best = { x, y, distance };
+      }
+    }
+    if (!best) return false;
+    piece.drop(best.x, best.y);
+    for (const k of cellsAt(best.x, best.y)) free.delete(k);
+  }
+  return true;
+}
+
+/**
+ * Gives the block on (x, y) another outline, keeping its mechanic, color and ID. It stays over its old cells as far as
+ * possible; if there is no free room there, what is in the way moves to the nearest free spot. Null when nothing fits.
+ */
+export function reshapeBlock(
+  level: DataLevel,
+  waveIndex: number,
+  x: number,
+  y: number,
+  type: BlockType,
+  direction: DataDirection,
+): { level: DataLevel; x: number; y: number; displaced: number } | null {
+  const next = cloneLevel(level);
+  const w = next.DataWaves[waveIndex];
+  const owner = w && findCellOwner(w, x, y);
+  if (owner?.kind !== 'block') return null;
+  const { columns, rows } = getWaveDimensions(w);
+  w.DataMapTanks[owner.originY].Values[owner.originX] = EMPTY;
+
+  const old = new Set(owner.cells.map((c) => `${c.x},${c.y}`));
+  const spots: Array<{ x: number; y: number; blockers: number; overlap: number; distance: number }> = [];
+  for (let oy = 0; oy < rows; oy++) {
+    for (let ox = 0; ox < columns; ox++) {
+      const cells = getBlockCells(ox, oy, type, direction);
+      if (cells.some((c) => c.x < 0 || c.y < 0 || c.x >= columns || c.y >= rows)) continue;
+      const overlap = cells.filter((c) => old.has(`${c.x},${c.y}`)).length;
+      // In a corner some outlines (+, T) cannot cover the old cell, but they may sit right beside it
+      const near = owner.cells.some((o) => cells.some((c) => Math.abs(c.x - o.x) + Math.abs(c.y - o.y) <= 1));
+      if (!near) continue;
+      const hits = cells.map((c) => pieceAt(w, c.x, c.y)).filter((p) => p !== null);
+      if (hits.some((p) => p.isWall)) continue;
+      const distance = Math.hypot(ox - owner.originX, oy - owner.originY);
+      spots.push({ x: ox, y: oy, blockers: hits.length, overlap, distance });
+    }
+  }
+  spots.sort((a, b) => Number(a.overlap === 0) - Number(b.overlap === 0) || a.blockers - b.blockers || b.overlap - a.overlap || a.distance - b.distance);
+  const spot = spots[0];
+  if (!spot) return null;
+
+  const displaced: Piece[] = [];
+  for (const c of getBlockCells(spot.x, spot.y, type, direction)) {
+    const hit = pieceAt(w, c.x, c.y);
+    if (!hit) continue;
+    hit.lift();
+    displaced.push(hit);
+  }
+  w.DataMapTanks[spot.y].Values[spot.x] = getDataBlockInfo({ ...owner.info, BlockType: type, Direction: direction });
+  if (!settle(w, displaced.map((piece) => ({ piece, x: piece.x, y: piece.y })))) return null;
+  syncPipesFromGrid(w);
+  return { level: next, x: spot.x, y: spot.y, displaced: displaced.length };
+}
+
 /**
  * Moves everything standing on `from` by (dx, dy), stopping at the board edge. Whatever is in the way trades places:
  * it takes the spot left behind, or the nearest free one when it does not fit there.
@@ -401,24 +475,7 @@ export function moveObjects(
   }
   for (const m of movers) m.drop(m.x + mx, m.y + my);
 
-  const free = new Set<string>();
-  if (displaced.length > 0) {
-    for (let y = 0; y < rows; y++) for (let x = 0; x < columns; x++) if (!pieceAt(w, x, y)) free.add(`${x},${y}`);
-  }
-  const cellsAt = (p: Piece, x: number, y: number) => p.shape.map((c) => `${x + c.x},${y + c.y}`);
-  for (const p of displaced) {
-    const [tx, ty] = [p.x - mx, p.y - my];
-    let best: { x: number; y: number; distance: number } | null = null;
-    for (let y = 0; y < rows; y++) {
-      for (let x = 0; x < columns; x++) {
-        const distance = Math.hypot(x - tx, y - ty);
-        if ((!best || distance < best.distance) && cellsAt(p, x, y).every((k) => free.has(k))) best = { x, y, distance };
-      }
-    }
-    if (!best) return null;
-    p.drop(best.x, best.y);
-    for (const k of cellsAt(p, best.x, best.y)) free.delete(k);
-  }
+  if (!settle(w, displaced.map((piece) => ({ piece, x: piece.x - mx, y: piece.y - my })))) return null;
   syncPipesFromGrid(w);
   return { level: next, dx: mx, dy: my };
 }

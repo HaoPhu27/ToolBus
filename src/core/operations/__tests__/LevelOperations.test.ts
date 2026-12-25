@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BlockType, DataDirection } from '@/core/constants/blockShapes';
+import { ALL_SHAPES, BlockType, DataDirection } from '@/core/constants/blockShapes';
 import { cloneLevel, createEmptyLevel, DataLevel, DataWave, MechanicObject, PipeType } from '@/core/level/DataLevel';
 import {
   addBus,
@@ -14,6 +14,7 @@ import {
   findCellOwner,
   moveObjects,
   moveRegion,
+  reshapeBlock,
   editPipeItem,
   movePipeItem,
   updateBlocks,
@@ -76,6 +77,40 @@ describe('moveObjects', () => {
     expect(eraseAt(lvl, 0, 2, 0)).toBe(lvl);
     const swapped = moveObjects(lvl, 0, [{ x: 2, y: 0 }], -2, 0, { walls: true })!.level;
     expect([colorAt(swapped, 0, 0), colorAt(swapped, 2, 0)]).toEqual(['Wall', 3]);
+  });
+});
+
+describe('reshapeBlock', () => {
+  const start = () => {
+    const lvl = placeBlock(createEmptyLevel(1, 5, 5), 0, 4, 4, { Type: MechanicObject.Ice, IDColor: 3, Ice: 2, InnerType: MechanicObject.Bomb, Bomb: 5 });
+    return { lvl: lvl.level, id: lvl.blockId! };
+  };
+
+  it('turns a block with a mechanic into all 27 outlines, even from a corner', () => {
+    expect(ALL_SHAPES).toHaveLength(27);
+    const { lvl, id } = start();
+    for (const shape of ALL_SHAPES) {
+      const res = reshapeBlock(lvl, 0, 4, 4, shape.type, shape.direction)!;
+      const owner = findCellOwner(res.level.DataWaves[0], res.x, res.y);
+      expect(owner).toMatchObject({ kind: 'block', info: { ID: id, Type: MechanicObject.Ice, Ice: 2, Bomb: 5, BlockType: shape.type } });
+      expect(owner?.kind === 'block' && owner.cells).toHaveLength(shape.cells.length);
+    }
+  });
+
+  it('pushes neighbours aside only when it must, and never walls', () => {
+    let { lvl } = start();
+    lvl = placeBlock(lvl, 0, 3, 4, { Type: MechanicObject.Block, IDColor: 10 }).level;
+    expect(reshapeBlock(lvl, 0, 4, 4, BlockType.Block1x2, DataDirection.Up)!.displaced).toBe(0);
+    const wide = reshapeBlock(lvl, 0, 4, 4, BlockType.Block1x2, DataDirection.Right)!;
+    expect(wide.displaced).toBe(1);
+    expect(blockIdsByColor(wide.level, 0, 10)).toHaveLength(1);
+    const walled = placeCellMechanic(lvl, 0, 3, 4, MechanicObject.Wall);
+    const beside = reshapeBlock(walled, 0, 4, 4, BlockType.Block1x2, DataDirection.Right)!;
+    expect([beside.x, beside.y, beside.displaced]).toEqual([3, 3, 0]);
+    expect(findCellOwner(beside.level.DataWaves[0], 3, 4)).toMatchObject({ mechanic: MechanicObject.Wall });
+    expect(reshapeBlock(createEmptyLevel(1, 2, 2), 0, 0, 0, BlockType.Block1x1, DataDirection.Up)).toBeNull();
+    const tiny = placeBlock(createEmptyLevel(1, 2, 2), 0, 0, 0, { Type: MechanicObject.Block, IDColor: 3 }).level;
+    expect(reshapeBlock(tiny, 0, 0, 0, BlockType.Block1x4, DataDirection.Up)).toBeNull();
   });
 });
 

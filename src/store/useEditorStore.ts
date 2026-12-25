@@ -9,7 +9,9 @@ import {
   DataLevel,
   MechanicObject,
 } from '@/core/level/DataLevel';
+import { convertDataBlockInfo } from '@/core/level/DataLevelConvert';
 import { toJson } from '@/core/level/DataLevelIO';
+import { findCellOwner } from '@/core/operations/LevelOperations';
 import { DEFAULT_SIM_RULES } from '@/core/solver/types';
 
 export type ToolMode =
@@ -110,6 +112,32 @@ export function brushToBlock(brush: BrushConfig): DataBlockInfo {
     CrateColor: brush.innerColorId,
     QueueKey: mechanic === MechanicObject.QueueKey,
   });
+}
+
+/** The selected blocks with their origins: the multi-selection, or the one block under the selected cell. */
+export function selectedBlocks({
+  level,
+  activeWaveIndex,
+  selectedTarget,
+  selectedBlockIds,
+}: Pick<EditorState, 'level' | 'activeWaveIndex' | 'selectedTarget' | 'selectedBlockIds'>): Array<{
+  x: number;
+  y: number;
+  id: number;
+  info: DataBlockInfo;
+}> {
+  const wave = level.DataWaves[activeWaveIndex];
+  if (!wave) return [];
+  if (selectedBlockIds.length > 1 || (selectedBlockIds.length === 1 && !selectedTarget)) {
+    return wave.DataMapTanks.flatMap((row, y) =>
+      row.Values.flatMap((v, x) => {
+        const info = convertDataBlockInfo(v);
+        return info && selectedBlockIds.includes(info.ID) ? [{ x, y, id: info.ID, info }] : [];
+      }),
+    );
+  }
+  const owner = selectedTarget?.kind === 'cell' ? findCellOwner(wave, selectedTarget.x, selectedTarget.y) : null;
+  return owner?.kind === 'block' ? [{ x: owner.originX, y: owner.originY, id: owner.info.ID, info: owner.info }] : [];
 }
 
 const MAX_HISTORY = 60;

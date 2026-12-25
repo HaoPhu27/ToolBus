@@ -4,7 +4,7 @@ import { deleteBlocks, eraseAt, findCellOwner, moveObjects, rotateBlockAt, updat
 import { MechanicObject } from '@/core/level/DataLevel';
 import { convertDataBlockInfo } from '@/core/level/DataLevelConvert';
 import { FIT_BOARD_EVENT } from '@/features/canvas/BoardCanvas';
-import { brushFromBlock, useEditorStore } from '@/store/useEditorStore';
+import { brushFromBlock, selectedBlocks, useEditorStore } from '@/store/useEditorStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 
 /** Number keys pick a mechanic to paint. */
@@ -22,23 +22,6 @@ export const QUICK_BRUSHES: readonly MechanicObject[] = [
 ];
 
 type Editor = ReturnType<typeof useEditorStore.getState>;
-
-/** Origins of the selected blocks: the multi-selection, or the one block under the selected cell. */
-function selectedBlocks(editor: Editor): Array<{ x: number; y: number; id: number }> {
-  const wave = editor.level.DataWaves[editor.activeWaveIndex];
-  if (!wave) return [];
-  if (editor.selectedBlockIds.length > 1) {
-    return wave.DataMapTanks.flatMap((row, y) =>
-      row.Values.flatMap((v, x) => {
-        const info = convertDataBlockInfo(v);
-        return info && editor.selectedBlockIds.includes(info.ID) ? [{ x, y, id: info.ID }] : [];
-      }),
-    );
-  }
-  const target = editor.selectedTarget;
-  const owner = target?.kind === 'cell' ? findCellOwner(wave, target.x, target.y) : null;
-  return owner?.kind === 'block' ? [{ x: owner.originX, y: owner.originY, id: owner.info.ID }] : [];
-}
 
 /** Hidden ↔ plain block for the selection; other mechanics are left alone. */
 function toggleHidden(editor: Editor): void {
