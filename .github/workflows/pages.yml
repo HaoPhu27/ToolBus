@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
@@ -32,5 +33,18 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
+      # With Pages set to "Deploy from a branch", GitHub also publishes the raw source on every push.
+      # Whichever finishes last wins, so let that one finish first.
+      - name: Wait for the branch deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type)" != "legacy" ]; then exit 0; fi
+          for _ in $(seq 36); do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&event=dynamic" --jq '.workflow_runs[0].status')
+            echo "branch deploy: ${state:-not started}"
+            if [ "$state" = "completed" ]; then exit 0; fi
+            sleep 5
+          done
       - id: deployment
         uses: actions/deploy-pages@v4
